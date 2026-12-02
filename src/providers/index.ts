@@ -61,5 +61,8 @@ export function buildProviders(env: Env, keys: ProviderKeys = {}): Provider[] {
           })
         : undefined,
   };
-  return env.PROVIDER_ORDER.map((id) => factories[id]?.()).filter((p): p is Provider => p !== undefined);
+  // Object.hasOwn : un identifiant comme « constructor » ne doit pas appeler une propriété héritée.
+  return env.PROVIDER_ORDER.map((id) => (Object.hasOwn(factories, id) ? factories[id]!() : undefined)).filter(
+    (p): p is Provider => p !== undefined,
+  );
 }

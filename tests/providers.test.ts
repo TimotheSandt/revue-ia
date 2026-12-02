@@ -77,7 +77,7 @@ describe("repli entre fournisseurs", () => {
 describe("buildProviders", () => {
   const base = { PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64") };
   it("respecte l'ordre et ignore les fournisseurs sans identifiants", () => {
-    const env = loadEnv({ ...base, ANTHROPIC_API_KEY: "k", CLAUDE_CODE_OAUTH_TOKEN: "t", PROVIDER_ORDER: "claude-api,claude-subscription,inconnu" });
+    const env = loadEnv({ ...base, ANTHROPIC_API_KEY: "k", CLAUDE_CODE_OAUTH_TOKEN: "t", PROVIDER_ORDER: "claude-api,claude-subscription,inconnu,constructor,__proto__" });
     expect(buildProviders(env).map((p) => p.id)).toEqual(["claude-api", "claude-subscription"]);
     expect(buildProviders(loadEnv({ ...base, ANTHROPIC_API_KEY: "k" })).map((p) => p.id)).toEqual(["claude-api"]);
     expect(buildProviders(loadEnv(base))).toEqual([]);
