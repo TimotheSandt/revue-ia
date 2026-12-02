@@ -85,6 +85,7 @@ const MIGRATIONS: string[] = [
   // kind : 'review' (revue publiée) ou 'question' (réponse à une mention), pour le suivi des coûts.
   `ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT 'review';
    CREATE INDEX idx_reviews_started ON reviews(started_at)`,
+  `ALTER TABLE repo_settings ADD COLUMN review_strategy TEXT`,
 ];
 
 export function openDb(path: string): DatabaseSync {

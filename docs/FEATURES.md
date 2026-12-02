@@ -31,7 +31,7 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | WEB-03 | 2FA TOTP + codes de secours | Fait |
 | WEB-04 | 2FA passkeys WebAuthn | Fait |
 | WEB-05 | Gestion dépôts, auteurs, branches, langue, consignes | Fait |
-| WEB-06 | Mode de revue par dépôt (simple/agent) et publication (commentaires/changements) | Partiel |
+| WEB-06 | Mode de revue par dépôt (simple/agent) et publication (commentaires/changements) | Fait |
 | WEB-07 | Historique des revues | Fait |
 | WEB-08 | Coûts et usage par fournisseur | Fait |
 | WEB-09 | Clés fournisseurs : saisie, remplacement, jamais affichées | Fait |

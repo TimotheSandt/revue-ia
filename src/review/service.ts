@@ -1,10 +1,12 @@
 import type { Env } from "../config/env.js";
 import { GitHubError, type InstallationApi } from "../github/app.js";
 import { completeWithFallback, type Provider } from "../providers/index.js";
+import type { AgentReviewer } from "./agent.js";
 import { gatherContext } from "./context.js";
 import { questionPrompt, questionSystemPrompt, systemPrompt, userPrompt } from "./prompt.js";
 import { planPublication } from "./publish.js";
 import { KeyedQueue } from "./queue.js";
+import { RepoReader } from "./repo-reader.js";
 import { parseReviewOutput } from "./schema.js";
 import { globalSettings, type RepoSettings } from "./settings.js";
 import type { ReviewStore } from "./store.js";
@@ -26,6 +28,8 @@ export interface ServiceDeps {
   queue?: KeyedQueue;
   /** Réglages effectifs d'un dépôt (site) ; par défaut, les valeurs de l'environnement. */
   settings?: (repo: string) => RepoSettings;
+  /** Relecteur du mode agent ; undefined si aucun identifiant Claude n'est disponible. */
+  agent?: () => Pick<AgentReviewer, "review"> | undefined;
 }
 
 interface PullRequestPayload {
@@ -154,13 +158,19 @@ export class ReviewService {
       const ctx = await gatherContext(api, repo, number, { since, pr });
       const s = this.settings(repo);
       const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
-      const res = await completeWithFallback(this.d.providers(), {
+      const request = {
         system: systemPrompt(opts),
         user: userPrompt(ctx, this.d.store.previousFindings(repo, number)),
         maxTokens: 8000,
         signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
-      });
-      for (const f of res.failures) this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
+      };
+      const viaAgent = s.reviewStrategy === "agent" ? await this.agentReview(api, repo, number, sha, request) : undefined;
+      const res = viaAgent ?? (await completeWithFallback(this.d.providers(), request));
+      if (!viaAgent) {
+        for (const f of (res as Awaited<ReturnType<typeof completeWithFallback>>).failures) {
+          this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
+        }
+      }
       this.d.store.recordUsage(reviewId, { provider: res.providerId, model: res.model, usage: res.usage });
       const out = parseReviewOutput(res.text);
       const plan = planPublication(out, ctx.diff, {
@@ -180,6 +190,30 @@ export class ReviewService {
     } catch (e) {
       this.d.store.fail(reviewId, e instanceof Error ? e.message : String(e));
       throw e;
+    }
+  }
+
+  /** Mode agent ; undefined (repli sur le mode simple) si indisponible ou en échec. */
+  private async agentReview(
+    api: InstallationApi,
+    repo: string,
+    number: number,
+    sha: string,
+    req: { system: string; user: string; signal: AbortSignal },
+  ) {
+    const agent = this.d.agent?.();
+    if (!agent) {
+      this.d.log.warn({ repo, number }, "mode agent demandé sans identifiant Claude : mode simple");
+      return undefined;
+    }
+    try {
+      const res = await agent.review({ system: req.system, user: req.user, reader: new RepoReader(api, repo, sha), signal: req.signal });
+      parseReviewOutput(res.text); // une réponse non conforme passe aussi au mode simple
+      return res;
+    } catch (e) {
+      if (req.signal.aborted) throw e;
+      this.d.log.warn({ repo, number, err: e instanceof Error ? e.message : e }, "mode agent en échec : repli sur le mode simple");
+      return undefined;
     }
   }
 

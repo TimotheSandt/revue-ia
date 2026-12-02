@@ -37,6 +37,8 @@ const schema = z.object({
   REVIEW_INSTRUCTIONS: z.string().optional(),
   // comment : ne bloque jamais la fusion ; request-changes : peut demander des changements
   REVIEW_MODE: z.enum(["comment", "request-changes"]).default("comment"),
+  // simple : diff + fichiers liés en un appel ; agent : le modèle explore le dépôt en lecture seule (Claude uniquement)
+  REVIEW_STRATEGY: z.enum(["simple", "agent"]).default("simple"),
   REVIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   // Auteurs de PR autorisés (logins GitHub, séparés par des virgules)
   ALLOWED_AUTHORS: z

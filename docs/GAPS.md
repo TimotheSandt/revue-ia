@@ -22,7 +22,7 @@
 - M2 : la toute première inscription TOTP n'est protégée que par la connexion GitHub (pas de facteur antérieur) : documenté dans la section Sécurité de l'installation.
 - M2 : passkeys en vérification d'utilisateur obligatoire (PIN ou biométrie) : une clé de sécurité sans PIN est refusée.
 - M2 : limitation de débit et défis WebAuthn en mémoire : remis à zéro au redémarrage, valables pour une seule instance.
-- M2 : mode de revue « agent » (WEB-06) non fait : il demande un clone en lecture seule et des outils de lecture confinés au clone (sinon le modèle pourrait lire `/proc/self/environ` ou la base). À traiter dans un lot dédié.
+- M2 : mode de revue « agent » testé avec un faux SDK seulement. À vérifier au premier essai réel : que `tools: []` retire bien tous les outils intégrés quand un serveur MCP est fourni, que l'agent appelle les outils `mcp__repo__*`, et le coût et la durée sur une vraie PR. Il ne lit pas de clone : chaque fichier lu est un appel à l'API GitHub (budget de 600 000 caractères par revue).
 - M2 : les essais de fournisseurs en échec avant un repli réussi ne sont pas comptés dans les coûts (seul le fournisseur qui a répondu l'est).
 - M2 : la page Dépôts interroge GitHub à chaque affichage (pas de cache) ; acceptable pour quelques installations.
 - M2 : htmx prévu par ARCHITECTURE.md non utilisé à ce stade (formulaires HTML classiques suffisent) ; à introduire seulement si une page en a besoin.

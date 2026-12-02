@@ -4,6 +4,7 @@ import { openDb, SecretStore } from "./db/index.js";
 import { GitHubClient } from "./github/app.js";
 import { buildProviders } from "./providers/index.js";
 import { ReviewService } from "./review/service.js";
+import { AgentReviewer } from "./review/agent.js";
 import { RepoSettingsStore } from "./review/settings.js";
 import { ReviewStore } from "./review/store.js";
 import { buildServer } from "./server.js";
@@ -38,6 +39,13 @@ holder.service = new ReviewService({
   store: new ReviewStore(db),
   providers: () => buildProviders(env, providerKeysFrom(secrets)),
   settings: (repo) => repoSettings.effective(repo),
+  agent: () => {
+    const keys = providerKeysFrom(secrets);
+    const oauthToken = keys.claudeOauthToken ?? env.CLAUDE_CODE_OAUTH_TOKEN;
+    const apiKey = keys.anthropicApiKey ?? env.ANTHROPIC_API_KEY;
+    if (!oauthToken && !apiKey) return undefined;
+    return new AgentReviewer({ oauthToken, apiKey, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
+  },
   getApi: async (id) => getClient().forInstallation(id),
   botSlug: () => secrets.get("github_app_slug"),
   log: app.log,

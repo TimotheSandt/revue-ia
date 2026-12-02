@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { globalSettings, RepoSettingsStore, type PublishMode, type RepoOverrides } from "../review/settings.js";
+import { globalSettings, RepoSettingsStore, type PublishMode, type RepoOverrides, type ReviewStrategy } from "../review/settings.js";
 import { csrfField, esc } from "./html.js";
 import type { AuthedRequest, WebContext } from "./index.js";
 
@@ -10,6 +10,11 @@ const BRANCH = /^(\*|[^\s~^:?*[\\]{1,200})$/;
 const PUBLISH_LABELS: Record<PublishMode, string> = {
   comment: "Commentaires seulement (ne bloque jamais la fusion)",
   "request-changes": "Peut demander des changements",
+};
+
+const STRATEGY_LABELS: Record<ReviewStrategy, string> = {
+  simple: "Simple : diff et fichiers liés, un seul appel",
+  agent: "Agent : explore le dépôt en lecture seule (Claude, plus long et plus coûteux)",
 };
 
 const list = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
@@ -30,6 +35,8 @@ export function parseRepoForm(body: Record<string, unknown>): { overrides?: Repo
   if (instructions.length > 4000) errors.push("Consignes : 4000 caractères au plus.");
   const pm = str("publish_mode");
   if (pm !== "" && pm !== "comment" && pm !== "request-changes") errors.push("Mode de publication invalide.");
+  const rs = str("review_strategy");
+  if (rs !== "" && rs !== "simple" && rs !== "agent") errors.push("Mode de revue invalide.");
   if (errors.length) return { errors };
   return {
     errors,
@@ -41,6 +48,7 @@ export function parseRepoForm(body: Record<string, unknown>): { overrides?: Repo
       language: language || null,
       instructions: instructions || null,
       publishMode: (pm || null) as PublishMode | null,
+      reviewStrategy: (rs || null) as ReviewStrategy | null,
     },
   };
 }
@@ -89,7 +97,8 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
       `<tr><th>Branches cibles</th><td>${esc(gs.targetBranches.join(", "))}</td></tr>` +
       `<tr><th>Langue</th><td>${esc(gs.language)}</td></tr>` +
       `<tr><th>Consignes</th><td>${gs.instructions ? `<pre>${esc(gs.instructions)}</pre>` : '<span class="muted">aucune</span>'}</td></tr>` +
-      `<tr><th>Publication</th><td>${esc(PUBLISH_LABELS[gs.publishMode])}</td></tr></table></div>`;
+      `<tr><th>Publication</th><td>${esc(PUBLISH_LABELS[gs.publishMode])}</td></tr>` +
+      `<tr><th>Mode de revue</th><td>${esc(STRATEGY_LABELS[gs.reviewStrategy])}</td></tr></table></div>`;
     return render(reply, "Dépôts", body, req);
   });
 
@@ -131,7 +140,13 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
       opt("", `Valeur globale (${PUBLISH_LABELS[gs.publishMode]})`, (form ? raw("publish_mode") : o?.publishMode) ?? "") +
       opt("comment", PUBLISH_LABELS.comment, (form ? raw("publish_mode") : o?.publishMode) ?? "") +
       opt("request-changes", PUBLISH_LABELS["request-changes"], (form ? raw("publish_mode") : o?.publishMode) ?? "") +
-      `</select><p><button type="submit">Enregistrer</button></p></form>` +
+      `</select>` +
+      `<label for="review_strategy">Mode de revue</label><select id="review_strategy" name="review_strategy">` +
+      opt("", `Valeur globale (${STRATEGY_LABELS[gs.reviewStrategy]})`, (form ? raw("review_strategy") : o?.reviewStrategy) ?? "") +
+      opt("simple", STRATEGY_LABELS.simple, (form ? raw("review_strategy") : o?.reviewStrategy) ?? "") +
+      opt("agent", STRATEGY_LABELS.agent, (form ? raw("review_strategy") : o?.reviewStrategy) ?? "") +
+      `</select><p class="muted">Le mode agent exige un identifiant Claude (abonnement ou clé API) ; sinon, ou en cas d'échec, la revue repasse en mode simple.</p>` +
+      `<p><button type="submit">Enregistrer</button></p></form>` +
       (o
         ? `<form method="post" action="/app/repos/${esc(repo)}/reset">${csrfField(csrf)}<button type="submit" class="secondary">Revenir aux valeurs globales</button></form>`
         : "");

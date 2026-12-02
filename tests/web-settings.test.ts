@@ -16,7 +16,7 @@ const baseEnv = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey
 describe("formulaire de dépôt", () => {
   it("champ vide = valeur globale, listes normalisées", () => {
     const r = parseRepoForm({ enabled: "on", allowed_authors: "Bob, carol  dave", target_branches: "main dev", language: "", instructions: " ", publish_mode: "" });
-    expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null });
+    expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null, reviewStrategy: null });
     expect(parseRepoForm({}).overrides).toMatchObject({ enabled: false, allowedAuthors: null, targetBranches: null });
     expect(parseRepoForm({ allowed_authors: " , ," }).overrides?.allowedAuthors).toBeNull();
     expect(parseRepoForm({ target_branches: "release,stable main" }).overrides?.targetBranches).toEqual(["release,stable", "main"]); // virgule permise dans un nom de branche // pas de liste vide qui bloquerait tout
@@ -26,6 +26,7 @@ describe("formulaire de dépôt", () => {
     expect(parseRepoForm({ allowed_authors: "<script>" }).errors).toHaveLength(1);
     expect(parseRepoForm({ target_branches: "a..b~1" }).errors).toHaveLength(1);
     expect(parseRepoForm({ publish_mode: "approve" }).errors).toHaveLength(1);
+    expect(parseRepoForm({ review_strategy: "shell" }).errors).toHaveLength(1);
     expect(parseRepoForm({ instructions: "x".repeat(4001) }).errors).toHaveLength(1);
   });
 });
@@ -34,8 +35,8 @@ describe("réglages effectifs", () => {
   it("surcharges par dépôt, sinon environnement, insensible à la casse", () => {
     const s = new RepoSettingsStore(openDb(":memory:"), baseEnv);
     expect(s.effective("o/r").allowedAuthors).toEqual(["alice"]);
-    s.save("O/R", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: "English", instructions: null, publishMode: "request-changes" });
-    expect(s.effective("o/r")).toMatchObject({ allowedAuthors: ["bob"], targetBranches: ["*"], language: "English", publishMode: "request-changes" });
+    s.save("O/R", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: "English", instructions: null, publishMode: "request-changes", reviewStrategy: null });
+    expect(s.effective("o/r")).toMatchObject({ allowedAuthors: ["bob"], targetBranches: ["*"], language: "English", publishMode: "request-changes", reviewStrategy: "simple" });
     s.reset("o/R");
     expect(s.effective("o/r").language).toBe("français");
   });
@@ -68,7 +69,7 @@ describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
     const t = service();
     await t.svc.handle("pull_request", "d1", t.ev(1));
     expect(t.api.createReview).not.toHaveBeenCalled(); // bob non autorisé globalement
-    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: ["dev"], language: "English", instructions: "Focus on SQL.", publishMode: "request-changes" });
+    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: ["dev"], language: "English", instructions: "Focus on SQL.", publishMode: "request-changes", reviewStrategy: null });
     await t.svc.handle("pull_request", "d2", t.ev(2));
     expect(t.api.createReview).not.toHaveBeenCalled(); // branche main non relue
     await t.svc.handle("pull_request", "d3", t.ev(3, "bob", "dev"));
@@ -81,7 +82,7 @@ describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
 
   it("un dépôt désactivé n'est jamais relu, mentions comprises", async () => {
     const t = service();
-    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
+    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null, reviewStrategy: null });
     await t.svc.handle("pull_request", "d1", t.ev(1));
     await t.svc.handle("issue_comment", "d2", {
       action: "created", installation: { id: 1 }, repository: { full_name: "o/r" },
@@ -93,8 +94,8 @@ describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
 
   it("une revue en file n'est ni lancée ni publiée si le dépôt est désactivé entre-temps", async () => {
     const t = service();
-    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
-    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
+    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null, reviewStrategy: null });
+    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null, reviewStrategy: null });
     await t.svc.reviewPull(1, "o/r", 1, "pull_request:opened", false); // ce que la file exécute
     expect(t.api.getPull).not.toHaveBeenCalled();
     expect(t.complete).not.toHaveBeenCalled();
@@ -114,10 +115,11 @@ describe("pages Dépôts", () => {
     const page = await b.get("/app/repos/Timothe/revuo");
     expect(page.statusCode).toBe(200);
     const csrf = csrfOf(page.body);
-    const bad = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, allowed_authors: "pas valide!", instructions: "Mes consignes" });
+    const bad = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, allowed_authors: "pas valide!", instructions: "Mes consignes", review_strategy: "agent" });
     expect(bad.statusCode).toBe(400);
     expect(bad.body).toContain("Mes consignes"); // saisie conservée après l'erreur
     expect(bad.body).toContain('value="pas valide!"');
+    expect(bad.body).toContain('<option value="agent" selected>');
     const ok = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, enabled: "on", allowed_authors: "timothe, bob", instructions: "</textarea><script>alert(1)</script>", publish_mode: "request-changes" });
     expect(ok.body).toContain("Réglages enregistrés");
     expect(ok.body).not.toContain("<script>alert(1)");
