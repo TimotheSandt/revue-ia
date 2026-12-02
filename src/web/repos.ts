@@ -33,7 +33,8 @@ export function parseRepoForm(body: Record<string, unknown>): { overrides?: Repo
     errors,
     overrides: {
       enabled: body.enabled === "on",
-      allowedAuthors: str("allowed_authors") === "" ? null : authors,
+      // Liste sans login (champ vide ou « , ») : héritage de la valeur globale, jamais une liste vide qui bloquerait tout.
+      allowedAuthors: authors.length ? authors : null,
       targetBranches: branches.length ? branches : null,
       language: language || null,
       instructions: instructions || null,

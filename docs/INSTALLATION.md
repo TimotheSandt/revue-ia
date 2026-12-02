@@ -141,7 +141,7 @@ Restaurer : `docker compose down`, remplacer `/data/revuo.sqlite` dans le volume
 
 ## Sécurité
 - Aucun secret dans les dépôts surveillés : tout est dans `deploy/.env` (droits 600) et la base chiffrée (AES-256-GCM).
-- Site : connexion GitHub réservée à `WEB_ALLOWED_LOGINS`, second facteur obligatoire (TOTP ou passkey), sessions de `SESSION_TTL_HOURS` heures (12 par défaut) dont seule l'empreinte est en base, jetons CSRF, limitation des tentatives (20 par IP et 10 par compte par quart d'heure), CSP stricte.
+- Site : connexion GitHub réservée à `WEB_ALLOWED_LOGINS`, second facteur obligatoire (TOTP ou passkey), sessions de `SESSION_TTL_HOURS` heures (12 par défaut) dont seule l'empreinte est en base, jetons CSRF, limitation des tentatives (20 par IP et 10 par compte par quart d'heure ; l'adresse client n'est lue dans `X-Forwarded-For` qu'à travers les proxys listés dans `TRUST_PROXY`, par défaut adresses locales et privées : si un autre proxy public précède Caddy, ajoutez son adresse), CSP stricte.
 - La toute première inscription TOTP se fait juste après la connexion GitHub : faites-la vous-même dès l'installation, sinon quiconque prendrait votre compte GitHub pourrait inscrire son propre facteur.
 - Le contenu des PR est traité comme une donnée non fiable par le prompt, et le modèle n'a accès à aucun outil.
 - Ne relisez que des auteurs de confiance : `ALLOWED_AUTHORS` existe pour cela.

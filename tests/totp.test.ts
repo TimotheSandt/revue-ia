@@ -47,4 +47,21 @@ describe("RateLimiter", () => {
     t = 1000;
     expect(l.take("a")).toBe(true);
   });
+
+  it("borne le nombre de clés sans oublier une clé bloquée", () => {
+    let t = 0;
+    const l = new RateLimiter(1, 60_000, () => t, 3);
+    expect([l.take("x"), l.take("x")]).toEqual([true, false]); // x bloquée
+    l.take("a");
+    l.take("b");
+    expect(l.size).toBe(3);
+    expect(l.take("c")).toBe(true); // a (sous la limite) est libérée, pas x
+    expect(l.size).toBe(3);
+    expect(l.take("x")).toBe(false);
+    for (const k of ["b", "c"]) l.take(k); // b et c bloquées à leur tour
+    expect(l.take("d")).toBe(false); // plus aucune place libérable
+    t = 60_000;
+    expect(l.take("d")).toBe(true); // purge des fenêtres expirées
+    expect(l.size).toBe(1);
+  });
 });

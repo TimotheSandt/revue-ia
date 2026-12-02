@@ -62,6 +62,8 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-06 | **Partiel** : mode de publication par dépôt (commentaires seulement / peut demander des changements) prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Le mode de revue « agent » n'est pas encore fait (voir GAPS.md). |
 | WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
 
+Suites de la revue CodeRabbit de la PR #11 (11 remarques, toutes corrigées) : changement de facteur et fermeture des autres sessions dans une même transaction ; validation TOTP ou code de secours puis promotion de session dans la transaction qui vérifie que la session existe encore (course avec `reset-mfa`) ; codes de secours de 80 bits ; `reset-mfa` distingue facteurs et sessions ; `TRUST_PROXY` (adresses des proxys de confiance) au lieu de `trustProxy: true`, test « X-Forwarded-For forgé » ; `RateLimiter` à purge périodique et nombre de clés borné sans oublier une clé bloquée ; pagination complète des installations et des dépôts (test 101 installations × 1 001 dépôts) ; une revue en file n'est ni lancée ni publiée si le dépôt a été désactivé ; « , » dans les auteurs = valeur globale ; codes TOTP refusés de façon déterministe dans les tests.
+
 ### Lot « historique et coûts » (branche `feat/web-historique`)
 | ID | Preuve |
 |---|---|
@@ -69,7 +71,7 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-08 | `ReviewStore.usage` (par fournisseur, dépôt, mois ; coût connu et appels sans coût), page `/app/usage` (7, 30, 90 jours, tout). Les réponses aux mentions sont désormais tracées (migration 5, colonne `kind`) sans compter comme revue pour l'incrémental. Tests : agrégats, période, mention tracée et `lastReviewedSha` inchangé. |
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (111 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (114 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
