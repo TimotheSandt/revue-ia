@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import type { InstallationApi } from "../github/app.js";
 
 export const READER_LIMITS = {
@@ -7,7 +8,43 @@ export const READER_LIMITS = {
   searchMaxFiles: 120,
   searchMaxHits: 60,
   totalReadChars: 600_000,
+  /** Temps total accordé aux expressions régulières d'une recherche (motif à retours arrière exponentiels). */
+  searchTimeoutMs: 2_000,
 };
+
+/**
+ * Le motif vient du modèle : il est appliqué dans un worker qu'on peut arrêter,
+ * pour qu'un motif à retours arrière exponentiels ne bloque pas le serveur.
+ */
+const SEARCH_WORKER = `
+const { parentPort, workerData } = require("node:worker_threads");
+const re = new RegExp(workerData.pattern, "i");
+parentPort.on("message", ({ file, text, max }) => {
+  const hits = [];
+  const lines = text.split("\\n");
+  for (let i = 0; i < lines.length && hits.length < max; i++) {
+    if (re.test(lines[i])) hits.push(file + ":" + (i + 1) + ": " + lines[i].slice(0, 200));
+  }
+  parentPort.postMessage(hits);
+});
+`;
+
+class SearchTimeout extends Error {}
+
+function nextMessage<T>(w: Worker, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      w.off("message", onMessage);
+      w.off("error", onError);
+    };
+    const onMessage = (m: T) => (done(), resolve(m));
+    const onError = (e: Error) => (done(), reject(e));
+    const timer = setTimeout(() => (done(), reject(new SearchTimeout())), Math.max(0, ms));
+    w.on("message", onMessage);
+    w.on("error", onError);
+  });
+}
 
 /**
  * Lecture du dépôt à un commit donné, pour le mode agent.
@@ -23,6 +60,7 @@ export class RepoReader {
     private readonly api: Pick<InstallationApi, "listTree" | "getFile">,
     readonly repo: string,
     readonly sha: string,
+    private readonly searchTimeoutMs = READER_LIMITS.searchTimeoutMs,
   ) {}
 
   private async files(): Promise<Set<string>> {
@@ -43,9 +81,13 @@ export class RepoReader {
 
   private async content(path: string): Promise<string | undefined> {
     if (this.cache.has(path)) return this.cache.get(path);
-    if (this.readChars > READER_LIMITS.totalReadChars) throw new Error("budget de lecture épuisé pour cette revue");
+    if (this.readChars >= READER_LIMITS.totalReadChars) throw new Error("budget de lecture épuisé pour cette revue");
     const text = await this.api.getFile(this.repo, path, this.sha);
     const ok = text !== undefined && !text.includes("\u0000") ? text : undefined;
+    // Un contenu qui dépasse le budget restant n'est ni gardé ni compté : les fichiers déjà lus restent accessibles.
+    if (ok && this.readChars + ok.length > READER_LIMITS.totalReadChars) {
+      throw new Error(`budget de lecture insuffisant pour ${path} (${ok.length} caractères, reste ${READER_LIMITS.totalReadChars - this.readChars})`);
+    }
     this.readChars += ok?.length ?? 0;
     this.cache.set(path, ok);
     return ok;
@@ -71,7 +113,11 @@ export class RepoReader {
     const end = Math.min(lines.length, Math.floor(endLine ?? start + READER_LIMITS.readMaxLines - 1), start + READER_LIMITS.readMaxLines - 1);
     let out = "";
     for (let i = start; i <= end; i++) {
-      const l = `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
+      let l = `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
+      if (!out && l.length > READER_LIMITS.readMaxChars) {
+        // Une ligne seule trop longue : on en montre le début, la reprise passe à la ligne suivante.
+        l = `${l.slice(0, READER_LIMITS.readMaxChars - 80)}… (ligne ${i} tronquée : ${lines[i - 1]!.length} caractères)\n`;
+      }
       if (out.length + l.length > READER_LIMITS.readMaxChars) {
         out += `… (tronqué, reprenez à la ligne ${i})\n`;
         return out;
@@ -84,10 +130,9 @@ export class RepoReader {
 
   /** Recherche d'une expression régulière dans les fichiers sous `prefix` (nombre de fichiers borné). */
   async search(pattern: string, prefix = ""): Promise<string> {
-    let re: RegExp;
     try {
       if (pattern.length > 200) throw new Error();
-      re = new RegExp(pattern, "i");
+      new RegExp(pattern, "i"); // validation seulement : le motif s'exécute dans le worker
     } catch {
       return "Expression régulière invalide.";
     }
@@ -96,14 +141,21 @@ export class RepoReader {
     const candidates = [...(await this.files())].filter((f) => !norm || f === norm || f.startsWith(`${norm}/`)).sort();
     const scanned = candidates.slice(0, READER_LIMITS.searchMaxFiles);
     const hits: string[] = [];
-    for (const f of scanned) {
-      const text = await this.content(f);
-      if (!text) continue;
-      const lines = text.split("\n");
-      for (let i = 0; i < lines.length && hits.length < READER_LIMITS.searchMaxHits; i++) {
-        if (re.test(lines[i]!)) hits.push(`${f}:${i + 1}: ${lines[i]!.slice(0, 200)}`);
+    const worker = new Worker(SEARCH_WORKER, { eval: true, workerData: { pattern } });
+    const deadline = Date.now() + this.searchTimeoutMs;
+    try {
+      for (const f of scanned) {
+        const text = await this.content(f);
+        if (!text) continue;
+        worker.postMessage({ file: f, text, max: READER_LIMITS.searchMaxHits - hits.length });
+        hits.push(...(await nextMessage<string[]>(worker, deadline - Date.now())));
+        if (hits.length >= READER_LIMITS.searchMaxHits) break;
       }
-      if (hits.length >= READER_LIMITS.searchMaxHits) break;
+    } catch (e) {
+      if (!(e instanceof SearchTimeout)) throw e;
+      return "Recherche interrompue : motif trop coûteux, simplifiez l'expression." + (hits.length ? `\n${hits.join("\n")}` : "");
+    } finally {
+      await worker.terminate();
     }
     const note = candidates.length > scanned.length ? `\n(${candidates.length - scanned.length} fichiers non parcourus : précisez un préfixe)` : "";
     return (hits.length ? hits.join("\n") : "Aucun résultat.") + note;

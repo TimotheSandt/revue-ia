@@ -77,8 +77,10 @@ Suites de la revue CodeRabbit de la PR #12 (11 remarques, toutes corrigées) : j
 |---|---|
 | WEB-06 | `src/review/agent.ts` `AgentReviewer` (Claude Agent SDK, `tools: []`, serveur MCP en mémoire « repo » à trois outils, `allowedTools` limité à ces outils, `canUseTool` refuse tout le reste, environnement réduit à `PATH`, `HOME` et l'identifiant Claude), `src/review/repo-reader.ts` `RepoReader` (lecture de l'arbre du commit par l'API GitHub, chemins `..` refusés, budget de lecture), réglage `review_strategy` par dépôt (migration 6) et `REVIEW_STRATEGY` global, repli sur le mode simple si l'agent est indisponible ou échoue. `tests/review-agent.test.ts` : confinement (`../`, `/proc/self/environ`), plages et binaire, recherche, budget, options du SDK et refus de `Bash`/`Read`/`Write`/`WebFetch`, clé API à défaut de jeton, défaut simple, agent tracé à son nom, replis. **Partiel côté réel** : jamais lancé avec un vrai identifiant Claude (voir GAPS.md). |
 
+Suites de la revue CodeRabbit de la PR #13 (4 remarques, toutes corrigées) : recherche par expression régulière exécutée dans un worker arrêté après 2 s (`SEARCH_WORKER`, motif à retours arrière exponentiels sans blocage du serveur, test `(a+)+$`) ; contenu refusé s'il dépasse le budget de lecture restant, sans entrer dans le cache ; ligne seule plus longue que la limite tronquée, la reprise avance à la ligne suivante ; réponse de l'agent validée par `parseReviewOutput` avant de quitter le repli (texte non conforme → mode simple).
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (128 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (131 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités

@@ -207,7 +207,9 @@ export class ReviewService {
       return undefined;
     }
     try {
-      return await agent.review({ system: req.system, user: req.user, reader: new RepoReader(api, repo, sha), signal: req.signal });
+      const res = await agent.review({ system: req.system, user: req.user, reader: new RepoReader(api, repo, sha), signal: req.signal });
+      parseReviewOutput(res.text); // une réponse non conforme passe aussi au mode simple
+      return res;
     } catch (e) {
       if (req.signal.aborted) throw e;
       this.d.log.warn({ repo, number, err: e instanceof Error ? e.message : e }, "mode agent en échec : repli sur le mode simple");

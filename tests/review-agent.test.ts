@@ -53,12 +53,39 @@ describe("RepoReader : lecture confinée au dépôt", () => {
     expect(await r.search("(")).toBe("Expression régulière invalide.");
   });
 
-  it("borne le volume lu par revue", async () => {
-    const big = "x".repeat(READER_LIMITS.totalReadChars + 1);
-    const api = { listTree: vi.fn(async () => ["a", "b"]), getFile: vi.fn(async () => big) };
+  it("borne le volume lu par revue, sans garder un contenu qui dépasse le budget restant", async () => {
+    const sizes: Record<string, number> = { a: READER_LIMITS.totalReadChars - 10_000, b: 500_000, c: 5_000 };
+    const api = { listTree: vi.fn(async () => Object.keys(sizes)), getFile: vi.fn(async (_r: string, p: string) => "x".repeat(sizes[p]!)) };
     const r = new RepoReader(api, "o/r", "s");
     await r.readFile("a");
-    await expect(r.readFile("b")).rejects.toThrow(/budget/);
+    await expect(r.readFile("b")).rejects.toThrow(/budget de lecture insuffisant/);
+    expect(await r.readFile("c")).toContain("xxxx"); // tient dans le reste du budget
+    expect(await r.readFile("a")).toContain("xxxx"); // déjà en cache
+    expect(api.getFile).toHaveBeenCalledTimes(3);
+  });
+
+  it("une ligne seule trop longue est tronquée et la reprise avance", async () => {
+    const long = "y".repeat(READER_LIMITS.readMaxChars + 100);
+    const api = { listTree: vi.fn(async () => ["min.js"]), getFile: vi.fn(async () => `${long}\n${long}`) };
+    const r = new RepoReader(api, "o/r", "s");
+    const out = await r.readFile("min.js");
+    expect(out.length).toBeLessThanOrEqual(READER_LIMITS.readMaxChars + 200);
+    expect(out).toContain(`(ligne 1 tronquée : ${long.length} caractères)`);
+    expect(out).toContain("reprenez à la ligne 2");
+    expect(await r.readFile("min.js", 2)).toContain("    2  yyyy"); // la reprise avance
+  });
+
+  it("interrompt une recherche à retours arrière exponentiels sans bloquer le processus", async () => {
+    const api = { listTree: vi.fn(async () => ["evil.txt"]), getFile: vi.fn(async () => `${"a".repeat(40)}!`) };
+    const r = new RepoReader(api, "o/r", "s", 200);
+    const t0 = Date.now();
+    let ticks = 0;
+    const tick = setInterval(() => ticks++, 20);
+    const out = await r.search("(a+)+$");
+    clearInterval(tick);
+    expect(out).toContain("Recherche interrompue");
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(ticks).toBeGreaterThan(3); // la boucle d'événements a continué pendant la recherche
   });
 });
 
@@ -145,6 +172,15 @@ describe("ReviewService : mode agent par dépôt", () => {
     expect(arg.reader).toBeInstanceOf(RepoReader);
     expect([arg.reader.repo, arg.reader.sha]).toEqual(["o/r", "s1"]);
     expect(t.store.list({ limit: 1, offset: 0 }).rows[0]).toMatchObject({ provider: "claude-agent-api", costUsd: 0.3 });
+  });
+
+  it("une réponse de l'agent non conforme passe au mode simple au lieu d'échouer", async () => {
+    const t = setup(async () => ({ providerId: "claude-agent-api", text: "Terminé", model: "a", usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.1 } }));
+    t.agentMode();
+    await t.svc.handle("pull_request", "d1", t.ev);
+    expect(t.review).toHaveBeenCalledTimes(1);
+    expect(t.complete).toHaveBeenCalledTimes(1);
+    expect(t.store.list({ limit: 1, offset: 0 }).rows[0]).toMatchObject({ status: "done", provider: "simple" });
   });
 
   it("repli sur le mode simple si l'agent échoue ou n'a pas d'identifiant", async () => {
