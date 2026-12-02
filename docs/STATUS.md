@@ -93,6 +93,8 @@ Preuves avec un faux `fetch` uniquement : aucun appel réel (pas de clé ici). D
 | PRV-07 | ids `ollama` (`OLLAMA_BASE_URL`, clé facultative, coût 0) et `openai-compatible` pour vLLM. Test : sans clé, aucun en-tête `Authorization`. |
 | (config) | `src/providers/ids.ts` `PROVIDER_IDS` ; `PROVIDER_ORDER` refuse un identifiant inconnu au démarrage (`tests/env.test.ts`). `buildProviders(env, keys, order)` accepte un ordre explicite (base de PRV-08). Page Fournisseurs : 8 fournisseurs, modèle affiché, modèle ou URL manquants signalés, URL jamais réaffichée (`tests/web-settings.test.ts`). Doc : `docs/INSTALLATION.md` « Autres fournisseurs d'IA », `deploy/.env.example`. |
 
+Suites de la revue CodeRabbit de la PR #19 (4 remarques, toutes corrigées) : réponse tronquée (`finish_reason: length`, `finishReason: MAX_TOKENS`) traitée comme un échec pour passer au fournisseur suivant ; erreur réseau réduite au code système (`ECONNREFUSED`…), jamais le message natif qui peut contenir l'URL ; URL de fournisseur avec identifiants ou hors http(s) refusée au démarrage ; en-tête `X-Title` d'OpenRouter omis si `APP_NAME` n'est pas en ASCII. Tests correspondants dans `tests/providers.test.ts` et `tests/env.test.ts`.
+
 Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était ignoré, il bloque désormais le démarrage avec la liste des valeurs possibles.
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
