@@ -44,7 +44,8 @@ holder.service = new ReviewService({
   agent: (order, ownerId) => {
     const found = credentials.agent(ownerId, order);
     if (!found) return undefined;
-    return new AgentReviewer({ ...found.creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
+    const reviewer = new AgentReviewer({ ...found.creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
+    return Object.assign(reviewer, { billing: found.billing });
   },
   getApi: async (id) => getClient().forInstallation(id),
   ownership: new OwnershipStore(db),

@@ -82,7 +82,7 @@ describe("pipeline sans identifiant (USR-03)", () => {
       getApi: async () => api as unknown as InstallationApi,
       botSlug: () => "revuo",
     });
-    await expect(svc.reviewPull(1, "bob/r", 1, "t", false)).rejects.toThrow(/page Fournisseurs/);
+    await expect(svc.reviewPull(1, "bob/r", 1, "t", false)).rejects.toThrow(/pages Fournisseurs et Partages/);
     expect(db.prepare("SELECT status, error, owner_id FROM reviews").get()).toMatchObject({ status: "failed", owner_id: 3 });
     expect(api.createReview).not.toHaveBeenCalled();
   });

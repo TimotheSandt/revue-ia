@@ -10,6 +10,7 @@ import { registerHistoryPages } from "./web/history.js";
 import { registerMfa } from "./web/mfa.js";
 import { registerProviderPages } from "./web/providers.js";
 import { registerRepoPages } from "./web/repos.js";
+import { registerSharingPages } from "./web/sharing.js";
 
 export interface WebhookEvent {
   event: string;
@@ -60,6 +61,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     registerProviderPages(app, web);
     registerHistoryPages(app, web);
     registerAdminPages(app, web);
+    registerSharingPages(app, web);
   }
 
   app.get("/healthz", async () => ({ status: "ok" }));

@@ -1,6 +1,6 @@
 import type { Env } from "../config/env.js";
 import { GitHubError, type InstallationApi } from "../github/app.js";
-import { completeWithFallback, type Provider } from "../providers/index.js";
+import { completeWithFallback, type Billing, type Provider } from "../providers/index.js";
 import type { AgentReviewer } from "./agent.js";
 import { gatherContext } from "./context.js";
 import { questionPrompt, questionSystemPrompt, systemPrompt, userPrompt } from "./prompt.js";
@@ -34,7 +34,7 @@ export interface ServiceDeps {
   /** Réglages effectifs d'un dépôt (site) ; par défaut, les valeurs de l'environnement. */
   settings?: (repo: string) => RepoSettings;
   /** Relecteur du mode agent ; undefined si aucun identifiant Claude n'est disponible. */
-  agent?: (order: readonly string[], ownerId: number | null) => Pick<AgentReviewer, "review"> | undefined;
+  agent?: (order: readonly string[], ownerId: number | null) => (Pick<AgentReviewer, "review"> & { billing?: Billing }) | undefined;
   /** Rattachement des installations aux comptes du site (USR-02) ; absent = tout appartient à l'instance. */
   ownership?: Pick<OwnershipStore, "record" | "remove" | "ownerOf">;
 }
@@ -119,7 +119,7 @@ export class ReviewService {
       throw new Error(
         ownerId === null
           ? "aucun fournisseur d'IA configuré pour l'instance (clé dans .env ou page Fournisseurs)"
-          : "aucun identifiant d'IA utilisable pour ce compte : ajoutez-en un dans la page Fournisseurs du site",
+          : "aucun identifiant d'IA utilisable pour ce compte (aucun enregistré, ou limites du mois atteintes) : voir les pages Fournisseurs et Partages du site",
       );
     }
     return list;
@@ -221,7 +221,7 @@ export class ReviewService {
           this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
         }
       }
-      this.d.store.recordUsage(reviewId, { provider: res.providerId, model: res.model, usage: res.usage });
+      this.d.store.recordUsage(reviewId, { provider: res.providerId, model: res.model, usage: res.usage, billing: res.billing });
       const out = parseReviewOutput(res.text);
       const plan = planPublication(out, ctx.diff, {
         mode: s.publishMode,
@@ -262,7 +262,7 @@ export class ReviewService {
     try {
       const res = await agent.review({ system: req.system, user: req.user, reader: new RepoReader(api, repo, sha), signal: req.signal });
       parseReviewOutput(res.text); // une réponse non conforme passe aussi au mode simple
-      return res;
+      return { ...res, billing: agent.billing };
     } catch (e) {
       if (overall.aborted) throw e; // délai global écoulé : plus de temps pour le mode simple
       this.d.log.warn({ repo, number, err: e instanceof Error ? e.message : e }, "mode agent en échec : repli sur le mode simple");
@@ -301,7 +301,7 @@ export class ReviewService {
         maxTokens: 4000,
         signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
       });
-      this.d.store.recordUsage(id, { provider: res.providerId, model: res.model, usage: res.usage });
+      this.d.store.recordUsage(id, { provider: res.providerId, model: res.model, usage: res.usage, billing: res.billing });
       await api.createIssueComment(repo, number, `${res.text.trim()}\n\n<sub>${res.providerId} · ${res.model}</sub>`);
       this.d.store.finish(id, { provider: res.providerId, model: res.model, usage: res.usage, summary: `Question : ${question.slice(0, 300)}` });
     } catch (e) {

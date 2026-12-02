@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Usage } from "../providers/types.js";
+import type { Billing, Usage } from "../providers/types.js";
 
 export interface FindingRecord {
   path: string;
@@ -47,10 +47,10 @@ export class ReviewStore {
   }
 
   /** Enregistre fournisseur, jetons et coût dès la réponse du modèle : une publication GitHub ratée ne les perd pas. */
-  recordUsage(id: number, o: { provider: string; model: string; usage: Usage }): void {
+  recordUsage(id: number, o: { provider: string; model: string; usage: Usage; billing?: Billing }): void {
     this.db
-      .prepare("UPDATE reviews SET provider=?, model=?, input_tokens=?, output_tokens=?, cost_usd=? WHERE id=?")
-      .run(o.provider, o.model, o.usage.inputTokens, o.usage.outputTokens, o.usage.costUsd, id);
+      .prepare("UPDATE reviews SET provider=?, model=?, input_tokens=?, output_tokens=?, cost_usd=?, key_owner_id=?, share_id=? WHERE id=?")
+      .run(o.provider, o.model, o.usage.inputTokens, o.usage.outputTokens, o.usage.costUsd, o.billing?.keyOwnerId ?? null, o.billing?.shareId ?? null, id);
   }
 
   finish(id: number, o: { provider: string; model: string; usage: Usage; summary: string }): void {
