@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { decrypt, encrypt } from "../config/crypto.js";
+import { base32Encode } from "./totp.js";
 
 export interface Passkey {
   credentialId: string;
@@ -17,6 +18,8 @@ const normalizeCode = (c: string) => c.replace(/[\s-]/g, "").toLowerCase();
 
 /** Facteurs de second niveau : TOTP (secret chiffré), codes de secours (empreintes), passkeys. */
 export class MfaStore {
+  private depth = 0;
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly masterKey: string,
@@ -44,9 +47,9 @@ export class MfaStore {
     this.db.prepare("UPDATE mfa_totp SET confirmed = 1, last_step = ? WHERE login = ?").run(step, login);
   }
 
-  /** Mémorise le dernier pas accepté (un code ne sert qu'une fois). */
-  useTotpStep(login: string, step: number): void {
-    this.db.prepare("UPDATE mfa_totp SET last_step = ? WHERE login = ? AND last_step < ?").run(step, login, step);
+  /** Mémorise le dernier pas accepté (un code ne sert qu'une fois) ; false si un pas égal ou plus récent a déjà servi. */
+  useTotpStep(login: string, step: number): boolean {
+    return Number(this.db.prepare("UPDATE mfa_totp SET last_step = ? WHERE login = ? AND last_step < ?").run(step, login, step).changes) > 0;
   }
 
   deleteTotp(login: string): void {
@@ -55,20 +58,13 @@ export class MfaStore {
 
   /** Remplace les codes de secours ; retourne les 10 nouveaux codes en clair (affichés une seule fois). */
   regenerateBackupCodes(login: string): string[] {
-    const codes = Array.from({ length: 10 }, () => {
-      const raw = randomBytes(8).toString("hex").slice(0, 10);
-      return `${raw.slice(0, 5)}-${raw.slice(5)}`;
-    });
-    this.db.exec("BEGIN");
-    try {
+    // 80 bits aléatoires par code (au-delà des 64 bits recommandés par le NIST SP 800-63B), en 4 groupes lisibles.
+    const codes = Array.from({ length: 10 }, () => base32Encode(randomBytes(10)).toLowerCase().match(/.{4}/g)!.join("-"));
+    this.tx(() => {
       this.db.prepare("DELETE FROM mfa_backup_codes WHERE login = ?").run(login);
       const st = this.db.prepare("INSERT INTO mfa_backup_codes (login, code_hash) VALUES (?, ?)");
       for (const c of codes) st.run(login, sha(normalizeCode(c)));
-      this.db.exec("COMMIT");
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
+    });
     return codes;
   }
 
@@ -129,7 +125,10 @@ export class MfaStore {
 
   /** Exécute `fn` dans une transaction immédiate (verrou d'écriture pris d'emblée, y compris face au CLI). */
   tx<T>(fn: () => T): T {
+    // Réentrant : un appel imbriqué s'exécute dans la transaction englobante.
+    if (this.depth > 0) return fn();
     this.db.exec("BEGIN IMMEDIATE");
+    this.depth++;
     try {
       const out = fn();
       this.db.exec("COMMIT");
@@ -137,6 +136,8 @@ export class MfaStore {
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
+    } finally {
+      this.depth--;
     }
   }
 
@@ -149,13 +150,12 @@ export class MfaStore {
     return this.totp(login)?.confirmed === true || this.passkeys(login).length > 0;
   }
 
-  /** Efface tous les facteurs et sessions d'un compte (procédure de récupération) ; retourne le nombre de lignes supprimées. */
-  resetAll(login: string): number {
-    return this.tx(() =>
-      ["mfa_totp", "mfa_backup_codes", "mfa_passkeys", "sessions"].reduce(
-        (n, t) => n + Number(this.db.prepare(`DELETE FROM ${t} WHERE login = ?`).run(login).changes),
-        0,
-      ),
-    );
+  /** Efface tous les facteurs et sessions d'un compte (procédure de récupération) ; retourne les lignes supprimées par nature. */
+  resetAll(login: string): { factors: number; sessions: number } {
+    return this.tx(() => {
+      const del = (t: string) => Number(this.db.prepare(`DELETE FROM ${t} WHERE login = ?`).run(login).changes);
+      const factors = del("mfa_totp") + del("mfa_backup_codes") + del("mfa_passkeys");
+      return { factors, sessions: del("sessions") };
+    });
   }
 }

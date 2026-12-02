@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildManifest } from "../src/github/manifest.js";
-import { Browser, csrfOf, enroll, makeApp, oauthLogin, PUBLIC_URL, SoftAuthenticator, totpNow } from "./web-helpers.js";
+import { Browser, csrfOf, enroll, makeApp, oauthLogin, PUBLIC_URL, secretOf, SoftAuthenticator, totpNow, wrongCode } from "./web-helpers.js";
 
 describe("connexion GitHub (WEB-01)", () => {
   it("le manifeste déclare l'URL de retour OAuth", () => {
@@ -124,6 +124,17 @@ describe("sessions, CSRF, limitation de débit, en-têtes (WEB-02)", () => {
     expect(codes[20]).toBe(429);
   });
 
+  it("un X-Forwarded-For forgé ne contourne pas la limite par IP (adresse prise au rang du proxy)", async () => {
+    const { app } = makeApp();
+    const b = new Browser(app);
+    const codes: number[] = [];
+    // Le client invente la première adresse ; le proxy (Caddy) ajoute la vraie en dernier.
+    for (let i = 0; i < 21; i++) codes.push((await b.get("/auth/github", { "x-forwarded-for": `10.0.0.${i}, 203.0.113.7` })).statusCode);
+    expect(codes[20]).toBe(429);
+    // Autre client réel : budget distinct.
+    expect((await b.get("/auth/github", { "x-forwarded-for": "10.0.0.1, 198.51.100.2" })).statusCode).toBe(302);
+  });
+
   it("indique quand aucun compte n'est autorisé", async () => {
     const { app } = makeApp({ WEB_ALLOWED_LOGINS: "" });
     expect((await new Browser(app).get("/login")).body).toContain("WEB_ALLOWED_LOGINS");
@@ -145,15 +156,15 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
     const row = db.prepare("SELECT secret_encrypted FROM mfa_totp").get() as { secret_encrypted: string };
     expect(row.secret_encrypted.startsWith("v1:")).toBe(true);
     const hashes = (db.prepare("SELECT code_hash FROM mfa_backup_codes").all() as { code_hash: string }[]).map((r) => r.code_hash);
-    expect(hashes.some((h) => codes.some((c) => h.includes(c.replace("-", ""))))).toBe(false);
+    expect(hashes.some((h) => codes.some((c) => h.includes(c.replaceAll("-", ""))))).toBe(false);
   });
 
   it("refuse un mauvais code à l'inscription", async () => {
-    const { app } = makeApp();
+    const { app, clock } = makeApp();
     const b = new Browser(app);
     await oauthLogin(b);
     const page = await b.get("/login/2fa/setup");
-    const r = await b.post("/login/2fa/setup", { _csrf: csrfOf(page.body), code: "000000" });
+    const r = await b.post("/login/2fa/setup", { _csrf: csrfOf(page.body), code: wrongCode(secretOf(page.body), clock.t) });
     expect(r.statusCode).toBe(400);
     expect((await b.get("/app")).statusCode).toBe(302);
   });
@@ -170,7 +181,7 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
     const page = await b.get("/login/2fa");
     expect(page.statusCode).toBe(200);
     const csrf = csrfOf(page.body);
-    expect((await b.post("/login/2fa/totp", { _csrf: csrf, code: "123456" })).statusCode).toBe(401);
+    expect((await b.post("/login/2fa/totp", { _csrf: csrf, code: wrongCode(secret, clock.t) })).statusCode).toBe(401);
     const code = totpNow(secret, clock.t);
     const sidBefore = b.cookies.get("revuo_sid");
     const ok = await b.post("/login/2fa/totp", { _csrf: csrf, code });
@@ -199,12 +210,13 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
 
   it("limite les essais de second facteur par compte", async () => {
     const { app, clock } = makeApp();
-    await enroll(new Browser(app), clock);
+    const { secret } = await enroll(new Browser(app), clock);
     const b = new Browser(app);
     await oauthLogin(b);
     const csrf = csrfOf((await b.get("/login/2fa")).body);
     const codes: number[] = [];
-    for (let i = 0; i < 11; i++) codes.push((await b.post("/login/2fa/totp", { _csrf: csrf, code: "000000" })).statusCode);
+    const bad = wrongCode(secret, clock.t);
+    for (let i = 0; i < 11; i++) codes.push((await b.post("/login/2fa/totp", { _csrf: csrf, code: bad })).statusCode);
     expect(codes.at(-1)).toBe(429);
   });
 
@@ -218,7 +230,7 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
     await other.post("/login/2fa/totp", { _csrf: csrfOf((await other.get("/login/2fa")).body), code: totpNow(secret, clock.t) });
     expect((await other.get("/app")).statusCode).toBe(200);
     const page = await a.get("/app/security/totp");
-    const secret2 = /Saisie manuelle : <code>([A-Z2-7 ]+)<\/code>/.exec(page.body)![1]!.replace(/ /g, "");
+    const secret2 = secretOf(page.body);
     expect(secret2).not.toBe(secret);
     const r = await a.post("/app/security/totp", { _csrf: csrfOf(page.body), code: totpNow(secret2, clock.t) });
     expect(r.body).toContain("Nouvelle application TOTP active");
@@ -363,9 +375,14 @@ describe("corrections de revue", () => {
     await enroll(new Browser(app), clock);
     const { MfaStore } = await import("../src/web/mfa-store.js");
     const s = new MfaStore(db, (await import("./web-helpers.js")).masterKey);
-    expect(s.resetAll("inconnu")).toBe(0);
-    expect(s.resetAll("timothe")).toBeGreaterThanOrEqual(12); // TOTP + 10 codes + session
+    expect(s.resetAll("inconnu")).toEqual({ factors: 0, sessions: 0 });
+    const r = s.resetAll("timothe");
+    expect(r.factors).toBe(11); // TOTP + 10 codes
+    expect(r.sessions).toBeGreaterThanOrEqual(1);
     expect(s.hasFactor("timothe")).toBe(false);
+    // Compte avec une session primaire seulement : aucune suppression de facteur annoncée.
+    await oauthLogin(new Browser(app));
+    expect(s.resetAll("timothe")).toEqual({ factors: 0, sessions: 1 });
   });
 });
 

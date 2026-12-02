@@ -27,7 +27,10 @@ export interface ServerDeps {
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
-  const app = Fastify({ trustProxy: true, bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
+  const app = Fastify({
+    // Seuls les sauts ajoutés par nos proxys comptent : une valeur X-Forwarded-For forgée par le client est ignorée.
+    trustProxy: deps.env.TRUST_PROXY || false,
+    bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
 
   // Corps brut conservé : la signature HMAC porte sur les octets exacts.
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {

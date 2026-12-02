@@ -116,6 +116,7 @@ export class ReviewService {
     const text = p.comment.body.replace(mention, " ").trim();
     const installationId = p.installation.id;
     await this.queue.enqueue(`${repo}#${number}`, async () => {
+      if (!this.settings(repo).enabled) return; // désactivé pendant l'attente
       const api = await this.d.getApi(installationId);
       await api.reactToComment(repo, p.comment.id, "eyes").catch(() => undefined);
       try {
@@ -135,6 +136,11 @@ export class ReviewService {
 
   /** Revue complète ou incrémentale d'une PR, puis publication. */
   async reviewPull(installationId: number, repo: string, number: number, trigger: string, force: boolean): Promise<void> {
+    // Le dépôt a pu être désactivé pendant l'attente dans la file : rien n'est appelé ni publié.
+    if (!this.settings(repo).enabled) {
+      this.d.log.info({ repo, number }, "dépôt désactivé depuis la mise en file, revue abandonnée");
+      return;
+    }
     const api = await this.d.getApi(installationId);
     const pr = await api.getPull(repo, number);
     const sha = pr.head.sha;

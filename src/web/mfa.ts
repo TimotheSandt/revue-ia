@@ -118,8 +118,13 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
       req.log.warn({ login: session.login }, "code TOTP refusé");
       return twoFaPage(req, reply, "Code invalide ou déjà utilisé.");
     }
-    store.useTotpStep(session.login, step);
-    promote(req, reply);
+    // Une réinitialisation (CLI) a pu fermer la session entre-temps : contrôle et promotion dans la même transaction.
+    const ok = store.tx(() => {
+      if (!sessions.alive(authed(req).sessionId) || !store.useTotpStep(session.login, step)) return false;
+      promote(req, reply);
+      return true;
+    });
+    if (!ok) return reply.redirect("/login");
     return reply.redirect("/app");
   });
 
@@ -128,12 +133,18 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     if (session.mfaOk) return reply.redirect("/app");
     if (tooMany(req, reply)) return reply;
     const code = String((req.body as { code?: unknown }).code ?? "");
-    if (!store.useBackupCode(session.login, code)) {
+    const res = store.tx(() => {
+      if (!sessions.alive(authed(req).sessionId)) return "expired";
+      if (!store.useBackupCode(session.login, code)) return "bad";
+      promote(req, reply);
+      return "ok";
+    });
+    if (res === "expired") return reply.redirect("/login");
+    if (res === "bad") {
       req.log.warn({ login: session.login }, "code de secours refusé");
       return twoFaPage(req, reply, "Code de secours invalide ou déjà utilisé.");
     }
     req.log.warn({ login: session.login, remaining: store.remainingBackupCodes(session.login) }, "connexion par code de secours");
-    promote(req, reply);
     return reply.redirect("/app/security");
   });
 
@@ -219,9 +230,14 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     if (!t) return reply.redirect("/login/2fa/setup");
     const step = verifyTotp(t.secret, String((req.body as { code?: unknown }).code ?? ""), now(), 0);
     if (step === undefined) return setupPage(req, reply, t.secret, "Code invalide, réessayez.");
-    store.confirmTotp(session.login, step);
-    const codes = store.regenerateBackupCodes(session.login);
-    const { session: s2 } = promote(req, reply);
+    const done = store.tx(() => {
+      if (!sessions.alive(authed(req).sessionId)) return undefined;
+      store.confirmTotp(session.login, step);
+      const codes = store.regenerateBackupCodes(session.login);
+      return { codes, ...promote(req, reply) };
+    });
+    if (!done) return reply.redirect("/login");
+    const { codes, session: s2 } = done;
     authed(req).session = s2;
     req.log.info({ login: session.login }, "TOTP activé");
     return render(reply, "Second facteur activé", `<p class="ok">L'application TOTP est activée.</p>${backupCodesPage(codes)}<p><a href="/app">Continuer</a></p>`, req);
@@ -274,13 +290,16 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
   app.post("/app/security/passkeys/delete", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const r = authed(req);
     const id = String((req.body as { id?: unknown }).id ?? "");
-    const keys = store.passkeys(r.session.login);
-    const lastFactor = store.totp(r.session.login)?.confirmed !== true && keys.length <= 1;
-    if (lastFactor) return securityPage(req, reply, `<p class="error">Impossible de retirer le dernier facteur.</p>`);
-    if (store.deletePasskey(r.session.login, id)) {
+    // Contrôle du dernier facteur, retrait et fermeture des autres sessions : une seule transaction.
+    const res = store.tx(() => {
+      const lastFactor = store.totp(r.session.login)?.confirmed !== true && store.passkeys(r.session.login).length <= 1;
+      if (lastFactor) return "last";
+      if (!store.deletePasskey(r.session.login, id)) return "absent";
       sessions.destroyAllFor(r.session.login, r.sessionId);
-      req.log.info({ login: r.session.login }, "passkey retirée");
-    }
+      return "ok";
+    });
+    if (res === "last") return securityPage(req, reply, `<p class="error">Impossible de retirer le dernier facteur.</p>`);
+    if (res === "ok") req.log.info({ login: r.session.login }, "passkey retirée");
     return reply.redirect("/app/security");
   });
 
@@ -301,9 +320,11 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     if (!secret) return reply.redirect("/app/security/totp");
     const step = verifyTotp(secret, String((req.body as { code?: unknown }).code ?? ""), now(), 0);
     if (step === undefined) return setupPage(req, reply, secret, "Code invalide, réessayez.", "/app/security/totp");
-    store.replaceTotp(r.session.login, secret, step);
+    store.tx(() => {
+      store.replaceTotp(r.session.login, secret, step);
+      sessions.destroyAllFor(r.session.login, r.sessionId);
+    });
     pendingTotp.take(r.sessionId);
-    sessions.destroyAllFor(r.session.login, r.sessionId);
     req.log.info({ login: r.session.login }, "application TOTP remplacée");
     return securityPage(req, reply, `<p class="ok">Nouvelle application TOTP active. Les autres sessions ont été fermées.</p>`);
   });
@@ -343,6 +364,7 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
       const added = store.tx(() => {
         if (!sessions.alive(r.sessionId)) return false;
         store.addPasskey(r.session.login, { credentialId: c.id, publicKey: c.publicKey, counter: c.counter, transports: c.transports ?? [], name });
+        sessions.destroyAllFor(r.session.login, r.sessionId);
         return true;
       });
       if (!added) return reply.code(401).send({ error: "session expirée, reconnectez-vous" });
@@ -350,7 +372,6 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
       req.log.warn({ login: r.session.login, err: e instanceof Error ? e.message : e }, "inscription de passkey refusée");
       return reply.code(400).send({ error: "passkey refusée" });
     }
-    sessions.destroyAllFor(r.session.login, r.sessionId);
     req.log.info({ login: r.session.login }, "passkey ajoutée");
     return reply.send({ ok: true, redirect: "/app/security" });
   });
