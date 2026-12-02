@@ -63,8 +63,8 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (99 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
-`npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
+`npm run typecheck`, `npm run lint`, `npm test` (104 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
 Voir [FEATURES.md](FEATURES.md).

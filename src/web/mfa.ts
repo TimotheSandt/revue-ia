@@ -65,7 +65,7 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
   };
 
   const tooMany = (req: FastifyRequest, reply: FastifyReply): boolean => {
-    if (ctx.authLimiter.take(req.ip) && loginLimiter.take(authed(req).session.login)) return false;
+    if (ctx.mfaLimiter.take(req.ip) && loginLimiter.take(authed(req).session.login)) return false;
     void reply.code(429).header("retry-after", "900").type("text/plain").send("Trop de tentatives, réessayez plus tard.");
     return true;
   };
@@ -144,7 +144,8 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     if (keys.length === 0) return reply.code(400).send({ error: "aucune passkey" });
     const options = await generateAuthenticationOptions({
       rpID,
-      userVerification: "preferred",
+      // SimpleWebAuthn exige la vérification de l'utilisateur (PIN, biométrie) : on la demande explicitement.
+      userVerification: "required",
       allowCredentials: keys.map((k) => ({ id: k.credentialId, transports: k.transports as AuthenticatorTransportFuture[] })),
     });
     challenges.set(`auth:${r.sessionId}`, options.challenge, CHALLENGE_TTL_MS);
@@ -165,14 +166,22 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
         expectedOrigin: origin,
         expectedRPID: rpID,
         credential: { id: key.credentialId, publicKey: key.publicKey as Uint8Array<ArrayBuffer>, counter: key.counter, transports: key.transports as AuthenticatorTransportFuture[] },
+        requireUserVerification: true,
       });
       if (!v.verified) throw new Error("signature refusée");
-      store.touchPasskey(key.credentialId, v.authenticationInfo.newCounter);
+      // Après l'attente de la vérification : la session et la passkey doivent toujours exister
+      // (réinitialisation par le CLI entre-temps), et le compteur ne doit pas reculer.
+      const ok = store.tx(() => {
+        if (!sessions.alive(r.sessionId)) return false;
+        if (!store.touchPasskey(key.credentialId, v.authenticationInfo.newCounter)) return false;
+        promote(req, reply);
+        return true;
+      });
+      if (!ok) throw new Error("session révoquée, passkey retirée ou compteur non croissant");
     } catch (e) {
       req.log.warn({ login: r.session.login, err: e instanceof Error ? e.message : e }, "passkey refusée");
       return reply.code(401).send({ error: "passkey refusée" });
     }
-    promote(req, reply);
     return reply.send({ ok: true, redirect: "/app" });
   });
 
@@ -292,9 +301,8 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     if (!secret) return reply.redirect("/app/security/totp");
     const step = verifyTotp(secret, String((req.body as { code?: unknown }).code ?? ""), now(), 0);
     if (step === undefined) return setupPage(req, reply, secret, "Code invalide, réessayez.", "/app/security/totp");
+    store.replaceTotp(r.session.login, secret, step);
     pendingTotp.take(r.sessionId);
-    store.setPendingTotp(r.session.login, secret);
-    store.confirmTotp(r.session.login, step);
     sessions.destroyAllFor(r.session.login, r.sessionId);
     req.log.info({ login: r.session.login }, "application TOTP remplacée");
     return securityPage(req, reply, `<p class="ok">Nouvelle application TOTP active. Les autres sessions ont été fermées.</p>`);
@@ -309,7 +317,7 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
       userID: new TextEncoder().encode(`gh:${r.session.githubId}`),
       attestationType: "none",
       excludeCredentials: store.passkeys(r.session.login).map((k) => ({ id: k.credentialId, transports: k.transports as AuthenticatorTransportFuture[] })),
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
     });
     challenges.set(`reg:${r.sessionId}`, options.challenge, CHALLENGE_TTL_MS);
     return reply.send(options);
@@ -321,11 +329,23 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     const body = req.body as { response?: RegistrationResponseJSON; name?: unknown };
     if (!expected || !body.response) return reply.code(400).send({ error: "défi expiré, recommencez" });
     try {
-      const v = await verifyRegistrationResponse({ response: body.response, expectedChallenge: expected, expectedOrigin: origin, expectedRPID: rpID });
+      const v = await verifyRegistrationResponse({
+        response: body.response,
+        expectedChallenge: expected,
+        expectedOrigin: origin,
+        expectedRPID: rpID,
+        requireUserVerification: true,
+      });
       if (!v.verified) throw new Error("inscription refusée");
       const c = v.registrationInfo.credential;
       const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : "Passkey";
-      store.addPasskey(r.session.login, { credentialId: c.id, publicKey: c.publicKey, counter: c.counter, transports: c.transports ?? [], name });
+      // La session a pu être révoquée pendant la vérification : on ne l'ajoute que si elle existe encore.
+      const added = store.tx(() => {
+        if (!sessions.alive(r.sessionId)) return false;
+        store.addPasskey(r.session.login, { credentialId: c.id, publicKey: c.publicKey, counter: c.counter, transports: c.transports ?? [], name });
+        return true;
+      });
+      if (!added) return reply.code(401).send({ error: "session expirée, reconnectez-vous" });
     } catch (e) {
       req.log.warn({ login: r.session.login, err: e instanceof Error ? e.message : e }, "inscription de passkey refusée");
       return reply.code(400).send({ error: "passkey refusée" });
