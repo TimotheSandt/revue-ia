@@ -19,6 +19,13 @@ export interface OpenAiCompatibleOptions {
   fetch?: typeof fetch;
 }
 
+/** Code d'erreur réseau sûr à afficher (jamais le message, qui peut contenir l'URL). */
+function networkCode(e: unknown): string {
+  const cause = (e as { cause?: { code?: unknown } } | undefined)?.cause;
+  const code = cause && typeof cause.code === "string" ? cause.code : undefined;
+  return code && /^[A-Z0-9_]{1,40}$/.test(code) ? code : "erreur réseau";
+}
+
 interface ChatCompletion {
   model?: string;
   choices?: { message?: { content?: string | { type: string; text?: string }[] | null }; finish_reason?: string }[];
@@ -59,8 +66,9 @@ export class OpenAiCompatibleProvider implements Provider {
       });
     } catch (e) {
       if (req.signal?.aborted) throw e;
-      // Erreur réseau (serveur local éteint, tunnel coupé) : message sans l'URL complète ni la clé.
-      throw new ProviderError(this.id, `injoignable : ${e instanceof Error ? e.message : String(e)}`);
+      // Erreur réseau (serveur local éteint, tunnel coupé). Le message natif peut contenir l'URL (et ses identifiants)
+      // et finir dans un commentaire GitHub : seul le code système (ECONNREFUSED, ETIMEDOUT…) est repris.
+      throw new ProviderError(this.id, `injoignable (${networkCode(e)})`);
     }
     const raw = await res.text();
     if (!res.ok) throw new ProviderError(this.id, `HTTP ${res.status}: ${raw.slice(0, 300)}`, res.status);
@@ -74,6 +82,8 @@ export class OpenAiCompatibleProvider implements Provider {
     const content = choice?.message?.content;
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => c.text ?? "").join("") : "";
     if (!text) throw new ProviderError(this.id, `réponse vide (finish_reason : ${choice?.finish_reason ?? "inconnu"})`);
+    // Réponse coupée par la limite de jetons : JSON incomplet, le fournisseur suivant doit être essayé.
+    if (choice?.finish_reason === "length") throw new ProviderError(this.id, "réponse tronquée (limite de jetons atteinte)");
     const i = json.usage?.prompt_tokens ?? 0;
     const out = json.usage?.completion_tokens ?? 0;
     const p = this.o.pricePerMTok;
