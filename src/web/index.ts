@@ -36,8 +36,10 @@ export function safeEqual(a: string, b: string): boolean {
 export interface WebContext {
   deps: WebDeps;
   sessions: SessionStore;
-  /** Limiteur des routes d'authentification (par IP). */
+  /** Limiteur de la connexion GitHub (par IP). */
   authLimiter: RateLimiter;
+  /** Limiteur des essais de second facteur (par IP), distinct de celui de la connexion GitHub. */
+  mfaLimiter: RateLimiter;
   /** preHandler : session valide et second facteur validé. */
   requireAuth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   /** preHandler : session valide (second facteur pas encore validé). */
@@ -55,6 +57,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const origin = new URL(base).origin;
   const sessions = new SessionStore(deps.db, now);
   const authLimiter = new RateLimiter(20, 15 * 60_000, now);
+  const mfaLimiter = new RateLimiter(20, 15 * 60_000, now);
   const cookieOpts = { httpOnly: true as const, sameSite: "lax" as const, secure: base.startsWith("https://"), path: "/" };
   const states = new Map<string, number>();
 
@@ -80,7 +83,13 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const sessionOf = (req: FastifyRequest) => {
     const id = req.cookies[SESSION_COOKIE];
     const session = sessions.get(id);
-    return session && id ? { id, session } : undefined;
+    if (!session || !id) return undefined;
+    // Un compte retiré de WEB_ALLOWED_LOGINS perd aussitôt ses sessions.
+    if (!deps.env.WEB_ALLOWED_LOGINS.includes(session.login)) {
+      sessions.destroyAllFor(session.login);
+      return undefined;
+    }
+    return { id, session };
   };
 
   /** Toute requête qui modifie l'état doit porter le jeton CSRF de la session et venir de notre origine. */
@@ -203,6 +212,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     deps,
     sessions,
     authLimiter,
+    mfaLimiter,
     requireAuth: guard(true),
     requirePrimary: guard(false),
     render,

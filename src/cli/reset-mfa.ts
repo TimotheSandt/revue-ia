@@ -15,5 +15,9 @@ if (!login) {
 }
 const env = loadEnv();
 const db = openDb(join(env.DATA_DIR, "revuo.sqlite"));
-new MfaStore(db, env.MASTER_KEY).resetAll(login);
-console.log(`Second facteur effacé pour ${login}. Sessions fermées.`);
+const removed = new MfaStore(db, env.MASTER_KEY).resetAll(login);
+if (removed === 0) {
+  console.error(`Aucun facteur ni aucune session pour « ${login} » dans ${join(env.DATA_DIR, "revuo.sqlite")} : vérifiez le login.`);
+  process.exit(1);
+}
+console.log(`Second facteur effacé pour ${login} (${removed} ligne(s)). Sessions fermées.`);

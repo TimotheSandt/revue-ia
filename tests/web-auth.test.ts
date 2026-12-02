@@ -302,3 +302,70 @@ describe("passkeys WebAuthn (WEB-04)", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM mfa_passkeys").get()).toEqual({ n: 1 });
   });
 });
+
+describe("corrections de revue", () => {
+  it("un compte retiré de WEB_ALLOWED_LOGINS perd sa session", async () => {
+    const { app, clock, env } = makeApp();
+    const b = new Browser(app);
+    await enroll(b, clock);
+    expect((await b.get("/app")).statusCode).toBe(200);
+    env.WEB_ALLOWED_LOGINS.splice(0);
+    expect((await b.get("/app")).headers.location).toBe("/login");
+  });
+
+  it("le budget de la connexion GitHub n'entame pas celui du second facteur", async () => {
+    const { app, clock } = makeApp();
+    const { secret } = await enroll(new Browser(app), clock);
+    clock.t += 60_000;
+    const b = new Browser(app);
+    await oauthLogin(b);
+    for (let i = 0; i < 18; i++) await b.get("/auth/github");
+    const p = await b.get("/login/2fa");
+    const r = await b.post("/login/2fa/totp", { _csrf: csrfOf(p.body), code: totpNow(secret, clock.t) });
+    expect(r.headers.location).toBe("/app");
+  });
+
+  it("le compteur d'une passkey ne recule jamais (0 → 0 accepté)", async () => {
+    const { db } = makeApp();
+    const { MfaStore } = await import("../src/web/mfa-store.js");
+    const s = new MfaStore(db, (await import("./web-helpers.js")).masterKey);
+    s.addPasskey("timothe", { credentialId: "c1", publicKey: new Uint8Array([1]), counter: 10, transports: [], name: "k" });
+    expect(s.touchPasskey("c1", 12)).toBe(true);
+    expect(s.touchPasskey("c1", 11)).toBe(false);
+    expect(s.touchPasskey("c1", 12)).toBe(false);
+    expect(s.touchPasskey("absente", 99)).toBe(false);
+    s.addPasskey("timothe", { credentialId: "c0", publicKey: new Uint8Array([1]), counter: 0, transports: [], name: "k0" });
+    expect(s.touchPasskey("c0", 0)).toBe(true);
+  });
+
+  it("refuse une assertion de passkey dont le compteur n'avance pas", async () => {
+    const { app, clock } = makeApp();
+    const a = new Browser(app);
+    await enroll(a, clock);
+    const auth = new SoftAuthenticator("revuo.example.com", PUBLIC_URL);
+    const csrf = csrfOf((await a.get("/app/security")).body);
+    const o = (await a.req("POST", "/app/security/passkeys/options", { json: {}, headers: { "x-csrf-token": csrf } })).json() as { challenge: string };
+    await a.req("POST", "/app/security/passkeys/verify", { json: { response: auth.register(o.challenge) }, headers: { "x-csrf-token": csrf } });
+    const login = async () => {
+      const b = new Browser(app);
+      await oauthLogin(b);
+      const c = csrfOf((await b.get("/login/2fa")).body);
+      const opts = (await b.req("POST", "/login/2fa/passkey/options", { json: {}, headers: { "x-csrf-token": c } })).json() as { challenge: string };
+      return b.req("POST", "/login/2fa/passkey/verify", { json: { response: auth.assert(opts.challenge) }, headers: { "x-csrf-token": c } });
+    };
+    expect((await login()).statusCode).toBe(200);
+    auth.counter -= 1; // authentificateur cloné : même compteur que la dernière fois
+    expect((await login()).statusCode).toBe(401);
+  });
+
+  it("la réinitialisation du CLI compte ce qu'elle supprime, en une transaction", async () => {
+    const { app, clock, db } = makeApp();
+    await enroll(new Browser(app), clock);
+    const { MfaStore } = await import("../src/web/mfa-store.js");
+    const s = new MfaStore(db, (await import("./web-helpers.js")).masterKey);
+    expect(s.resetAll("inconnu")).toBe(0);
+    expect(s.resetAll("timothe")).toBeGreaterThanOrEqual(12); // TOTP + 10 codes + session
+    expect(s.hasFactor("timothe")).toBe(false);
+  });
+});
+

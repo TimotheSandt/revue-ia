@@ -56,8 +56,8 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-04 | `src/web/mfa.ts` routes `/app/security/passkeys/*` et `/login/2fa/passkey/*` (`@simplewebauthn/server`, défi à usage unique de 5 min, compteur mis à jour), script navigateur `/static/passkey.js` ; tests avec un authentificateur logiciel P-256 (`tests/web-helpers.ts` `SoftAuthenticator`) : ajout puis connexion, autre origine refusée, défi rejoué refusé, CSRF exigé, dernier facteur non retirable. **Navigateur réel** : Chromium (Playwright) avec authentificateur virtuel WebAuthn, serveur `node dist/index.js` : ajout de la passkey puis connexion par passkey jusqu'à `/app` (« Tableau de bord »), le 2026-12-02. |
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (88 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
-`npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
+`npm run typecheck`, `npm run lint`, `npm test` (93 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
 Voir [FEATURES.md](FEATURES.md).
