@@ -6,7 +6,7 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | ID | Fonctionnalité | Statut |
 |---|---|---|
 | SRV-01 | Serveur Fastify, config validée, `/healthz` | Fait |
-| SRV-02 | Docker Compose + Caddy HTTPS automatique | Absent |
+| SRV-02 | Docker Compose + Caddy HTTPS automatique | Fait |
 | SRV-03 | SQLite + migrations | Fait |
 | SEC-01 | Chiffrement des secrets au repos (AES-256-GCM) | Fait |
 | GH-01 | Manifeste de création de l'app en un clic, permissions minimales | Fait |
@@ -21,7 +21,7 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | PRV-01 | Interface Provider commune + repli | Fait |
 | PRV-02 | Claude par clé API | Partiel |
 | PRV-03 | Claude par abonnement (jeton `setup-token`, Agent SDK) | Partiel |
-| DOC-01 | Doc d'installation du VPS vide au service en ligne | Absent |
+| DOC-01 | Doc d'installation du VPS vide au service en ligne | Partiel |
 
 ## M2 : site de configuration
 | ID | Fonctionnalité | Statut |

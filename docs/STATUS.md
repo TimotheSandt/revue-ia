@@ -39,6 +39,12 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | REV-06 | `service.ts` `onComment` : `@slug` seul = revue forcée, texte = réponse ; ignore non-autorisés, bots, e-mails, issues sans PR ; échec signalé dans la PR ; réaction 👀 |
 | (support) | `src/review/queue.ts` (une PR à la fois, 2 revues en parallèle max), `src/review/store.ts` + migration 2 (reviews, findings, deliveries : base de WEB-07/08) |
 
+### Lot « déploiement et docs » (branche `feat/deploiement-docs`)
+| ID | Preuve |
+|---|---|
+| SRV-02 | `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`. Image construite (`docker build`, exit 0). Conteneur lancé : `/healthz` 200, webhook sans secret 503, mauvaise signature 401, webhook signé 202 puis erreur loguée « App GitHub non configurée » (câblage `index.ts` → `ReviewService` prouvé), `/setup` 401 sans bon jeton et 200 avec, processus non-root (uid 1000). `docker compose config -q` valide, `caddy validate` : « Valid configuration ». |
+| DOC-01 | `docs/INSTALLATION.md` (VPS, DNS, durcissement, Docker, config, démarrage, création de l'app, vérification, exploitation, dépannage), `README.md`, `deploy/backup.sh`. **Partiel** : jamais suivie sur un vrai VPS vierge. |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (58 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
