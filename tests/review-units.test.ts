@@ -18,6 +18,30 @@ describe("parseDiff", () => {
       ["new.ts", "added", false],
     ]);
   });
+  it("décode les chemins entre guillemets (non ASCII, espaces, renommages)", () => {
+    const quoted = [
+      'diff --git "a/caf\\303\\251 \\"x\\".md" "b/caf\\303\\251 \\"x\\".md"',
+      "index 1..2 100644",
+      '--- "a/caf\\303\\251 \\"x\\".md"',
+      '+++ "b/caf\\303\\251 \\"x\\".md"',
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      'diff --git a/vieux.md "b/\\360\\237\\232\\200.md"',
+      "similarity index 100%",
+      "rename from vieux.md",
+      'rename to "\\360\\237\\232\\200.md"',
+      "diff --git a/a b.txt b/a b.txt",
+      "deleted file mode 100644",
+      "--- a/a b.txt",
+      "+++ /dev/null",
+    ].join("\n");
+    expect(parseDiff(quoted).map((f) => [f.path, f.status])).toEqual([
+      ['café "x".md', "modified"],
+      ["🚀.md", "renamed"],
+      ["a b.txt", "deleted"],
+    ]);
+  });
   it("numérote les lignes du nouveau fichier", () => {
     const a = files[0]!;
     expect(a.lines.map((l) => [l.kind, l.newLine])).toEqual([["ctx", 1], ["del", undefined], ["add", 2], ["add", 3], ["ctx", 4]]);
