@@ -52,7 +52,7 @@ holder.service = new ReviewService({
 if (env.WEB_ALLOWED_LOGINS.length === 0) app.log.warn("WEB_ALLOWED_LOGINS est vide : personne ne peut se connecter au site");
 if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : seuls les dépôts dont les auteurs sont réglés sur le site seront relus");
 if (buildProviders(env, providerKeysFrom(secrets)).length === 0) {
-  app.log.warn("Aucun fournisseur d'IA configuré : page Fournisseurs du site, ou ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN");
+  app.log.warn("Aucun fournisseur d'IA configuré : clé (et modèle s'il en faut) d'un fournisseur de PROVIDER_ORDER, dans .env ou page Fournisseurs du site");
 }
 
 await app.listen({ port: env.PORT, host: "0.0.0.0" });

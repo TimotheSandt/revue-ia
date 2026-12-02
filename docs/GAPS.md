@@ -29,3 +29,8 @@
 - M2 : la page Dépôts interroge GitHub à chaque affichage (pas de cache) ; acceptable pour quelques installations.
 - M2 : htmx prévu par ARCHITECTURE.md non utilisé à ce stade (formulaires HTML classiques suffisent) ; à introduire seulement si une page en a besoin.
 - Prix et nom de gamme Hetzner à vérifier le jour de la location.
+- M3 : Mistral, Gemini, OpenAI, OpenRouter, Ollama et vLLM testés avec un faux `fetch` seulement. À vérifier au premier essai réel : format exact des réponses, coût OpenRouter (`usage.cost`), comportement de Gemini quand `maxOutputTokens` est atteint pendant le raisonnement, refus éventuel de `max_tokens` par certains serveurs compatibles.
+- M3 : modèles par défaut `mistral-large-latest` et `gemini-2.5-flash` à confirmer le jour du déploiement (les noms changent) ; OpenAI et OpenRouter n'ont pas de défaut, le modèle est obligatoire.
+- M3 : qualité des revues avec des modèles autres que Claude non évaluée ; le prompt et le format JSON n'ont été mis au point qu'avec Claude. Un modèle local à contexte court tronque le prompt sans erreur (réglage `num_ctx` documenté).
+- M3 : modèles et URL des fournisseurs lus seulement dans `.env` (pas de saisie sur le site) : une URL saisie sur le site permettrait de faire appeler au serveur une adresse interne arbitraire.
+
