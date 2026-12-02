@@ -21,8 +21,11 @@ export interface Logger {
 export interface ServiceDeps {
   env: Env;
   store: ReviewStore;
-  /** Fournisseurs configurés, dans l'ordre donné (ordre du dépôt, PRV-08). */
-  providers: (order: readonly string[]) => Provider[];
+  /**
+   * Fournisseurs configurés, dans l'ordre donné (ordre du dépôt, PRV-08), avec les identifiants
+   * du compte propriétaire du dépôt (USR-03 ; null = instance).
+   */
+  providers: (order: readonly string[], ownerId: number | null) => Provider[];
   getApi: (installationId: number) => Promise<InstallationApi>;
   /** Identifiant de l'app (slug), connu une fois l'app créée. */
   botSlug: () => string | undefined;
@@ -31,7 +34,7 @@ export interface ServiceDeps {
   /** Réglages effectifs d'un dépôt (site) ; par défaut, les valeurs de l'environnement. */
   settings?: (repo: string) => RepoSettings;
   /** Relecteur du mode agent ; undefined si aucun identifiant Claude n'est disponible. */
-  agent?: (order: readonly string[]) => Pick<AgentReviewer, "review"> | undefined;
+  agent?: (order: readonly string[], ownerId: number | null) => Pick<AgentReviewer, "review"> | undefined;
   /** Rattachement des installations aux comptes du site (USR-02) ; absent = tout appartient à l'instance. */
   ownership?: Pick<OwnershipStore, "record" | "remove" | "ownerOf">;
 }
@@ -109,6 +112,19 @@ export class ReviewService {
     this.d.log.info({ installation: p.installation.id, action: p.action }, "installation de l'app");
   }
 
+  /** Fournisseurs du compte ; erreur explicite s'il n'en a aucun (visible dans l'historique et sur la PR pour une mention). */
+  private usable(order: readonly string[], ownerId: number | null): Provider[] {
+    const list = this.d.providers(order, ownerId);
+    if (list.length === 0) {
+      throw new Error(
+        ownerId === null
+          ? "aucun fournisseur d'IA configuré pour l'instance (clé dans .env ou page Fournisseurs)"
+          : "aucun identifiant d'IA utilisable pour ce compte : ajoutez-en un dans la page Fournisseurs du site",
+      );
+    }
+    return list;
+  }
+
   /** Compte propriétaire du dépôt (USR-02) ; null = instance. */
   private ownerOf(installationId: number, repo: string): number | null {
     return this.d.ownership?.ownerOf(installationId, repo.split("/")[0] ?? "") ?? null;
@@ -176,7 +192,8 @@ export class ReviewService {
     const api = await this.d.getApi(installationId);
     const pr = await api.getPull(repo, number);
     const sha = pr.head.sha;
-    const reviewId = this.d.store.begin(repo, number, sha, trigger, force, "review", this.ownerOf(installationId, repo));
+    const ownerId = this.ownerOf(installationId, repo);
+    const reviewId = this.d.store.begin(repo, number, sha, trigger, force, "review", ownerId);
     if (reviewId === undefined) {
       this.d.log.info({ repo, number, sha }, "commit déjà relu");
       return;
@@ -196,9 +213,9 @@ export class ReviewService {
       const agentSignal = AbortSignal.any([request.signal, AbortSignal.timeout(Math.floor(this.d.env.REVIEW_TIMEOUT_MS * AGENT_TIME_SHARE))]);
       const viaAgent =
         s.reviewStrategy === "agent"
-          ? await this.agentReview(api, repo, number, sha, s.providerOrder, { ...request, signal: agentSignal }, request.signal)
+          ? await this.agentReview(api, repo, number, sha, s.providerOrder, ownerId, { ...request, signal: agentSignal }, request.signal)
           : undefined;
-      const res = viaAgent ?? (await completeWithFallback(this.d.providers(s.providerOrder), request));
+      const res = viaAgent ?? (await completeWithFallback(this.usable(s.providerOrder, ownerId), request));
       if (!viaAgent) {
         for (const f of (res as Awaited<ReturnType<typeof completeWithFallback>>).failures) {
           this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
@@ -233,10 +250,11 @@ export class ReviewService {
     number: number,
     sha: string,
     order: readonly string[],
+    ownerId: number | null,
     req: { system: string; user: string; signal: AbortSignal },
     overall: AbortSignal,
   ) {
-    const agent = this.d.agent?.(order);
+    const agent = this.d.agent?.(order, ownerId);
     if (!agent) {
       this.d.log.warn({ repo, number }, "mode agent demandé sans identifiant Claude : mode simple");
       return undefined;
@@ -277,7 +295,7 @@ export class ReviewService {
     // Les réponses aux mentions sont tracées aussi : elles consomment le fournisseur (coûts, WEB-08).
     const id = this.d.store.begin(repo, number, ctx.pr.head.sha, "mention:question", true, "question", ownerId)!;
     try {
-      const res = await completeWithFallback(this.d.providers(s.providerOrder), {
+      const res = await completeWithFallback(this.usable(s.providerOrder, ownerId), {
         system: questionSystemPrompt(opts),
         user: questionPrompt(ctx, question),
         maxTokens: 4000,

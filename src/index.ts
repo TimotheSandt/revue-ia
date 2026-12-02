@@ -2,14 +2,14 @@ import { join } from "node:path";
 import { loadEnv } from "./config/env.js";
 import { openDb, SecretStore } from "./db/index.js";
 import { GitHubClient } from "./github/app.js";
-import { agentCredentials, buildProviders } from "./providers/index.js";
+import { buildProviders } from "./providers/index.js";
+import { Credentials } from "./accounts/credentials.js";
 import { ReviewService } from "./review/service.js";
 import { AgentReviewer } from "./review/agent.js";
 import { RepoSettingsStore } from "./review/settings.js";
 import { OwnershipStore } from "./accounts/ownership.js";
 import { ReviewStore } from "./review/store.js";
 import { buildServer } from "./server.js";
-import { providerKeysFrom } from "./web/providers.js";
 
 const env = loadEnv();
 const db = openDb(join(env.DATA_DIR, "revuo.sqlite"));
@@ -26,6 +26,7 @@ const getClient = (): GitHubClient => {
 };
 
 const repoSettings = new RepoSettingsStore(db, env);
+const credentials = new Credentials(db, env, secrets);
 const holder: { service?: ReviewService } = {};
 const app = buildServer({
   env,
@@ -38,12 +39,12 @@ const app = buildServer({
 holder.service = new ReviewService({
   env,
   store: new ReviewStore(db),
-  providers: (order) => buildProviders(env, providerKeysFrom(secrets), order),
+  providers: (order, ownerId) => credentials.providers(ownerId, order),
   settings: (repo) => repoSettings.effective(repo),
-  agent: (order) => {
-    const creds = agentCredentials(env, providerKeysFrom(secrets), order);
-    if (!creds) return undefined;
-    return new AgentReviewer({ ...creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
+  agent: (order, ownerId) => {
+    const found = credentials.agent(ownerId, order);
+    if (!found) return undefined;
+    return new AgentReviewer({ ...found.creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
   },
   getApi: async (id) => getClient().forInstallation(id),
   ownership: new OwnershipStore(db),
@@ -55,7 +56,7 @@ if (env.WEB_ALLOWED_LOGINS.length === 0 && env.ADMIN_LOGINS.length === 0) {
   app.log.warn("ADMIN_LOGINS et WEB_ALLOWED_LOGINS sont vides : aucun administrateur ne peut valider les comptes du site");
 }
 if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : seuls les dépôts dont les auteurs sont réglés sur le site seront relus");
-if (buildProviders(env, providerKeysFrom(secrets)).length === 0) {
+if (buildProviders(env, credentials.instanceKeys()).length === 0) {
   app.log.warn("Aucun fournisseur d'IA configuré : clé (et modèle s'il en faut) d'un fournisseur de PROVIDER_ORDER, dans .env ou page Fournisseurs du site");
 }
 
