@@ -84,10 +84,11 @@ export class ReviewService {
       return;
     }
     try {
-      if (event === "pull_request") return await this.onPullRequest(payload as PullRequestPayload);
-      if (event === "issue_comment" || event === "pull_request_review_comment") {
-        return await this.onComment(payload as CommentPayload);
+      if (event === "pull_request") await this.onPullRequest(payload as PullRequestPayload);
+      else if (event === "issue_comment" || event === "pull_request_review_comment") {
+        await this.onComment(payload as CommentPayload);
       }
+      this.d.store.completeDelivery(deliveryId);
     } catch (e) {
       // Échec : la livraison n'est pas marquée traitée, une redistribution depuis GitHub la relance.
       this.d.store.releaseDelivery(deliveryId);

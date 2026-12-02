@@ -86,6 +86,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT 'review';
    CREATE INDEX idx_reviews_started ON reviews(started_at)`,
   `ALTER TABLE repo_settings ADD COLUMN review_strategy TEXT`,
+  // done = 0 : livraison en cours de traitement ; oubliée au redémarrage si le processus s'est arrêté avant la fin.
+  `ALTER TABLE deliveries ADD COLUMN done INTEGER NOT NULL DEFAULT 1`,
 ];
 
 export function openDb(path: string): DatabaseSync {

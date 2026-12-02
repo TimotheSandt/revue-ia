@@ -130,10 +130,17 @@ describe("ReviewService : pull requests", () => {
   });
 
   it("une revue interrompue par un arrêt redevient relisible au démarrage", async () => {
+    // Arrêt après la prise de la livraison d1 et le début de la revue, avant la fin.
+    expect(c.store.claimDelivery("d1")).toBe(true);
     const id = c.store.begin("o/r", 1, "sha-1", "t", false);
     expect(id).toBeDefined();
     expect(c.store.begin("o/r", 1, "sha-1", "t", false)).toBeUndefined();
     expect(c.store.failInterrupted()).toBe(1);
+    // La redistribution du même webhook est traitée.
+    await c.service.handle("pull_request", "d1", prEvent());
+    expect(c.api.createReview).toHaveBeenCalledTimes(1);
+    // Une fois traitée jusqu'au bout, elle n'est plus oubliée au redémarrage.
+    c.store.failInterrupted();
     await c.service.handle("pull_request", "d1", prEvent());
     expect(c.api.createReview).toHaveBeenCalledTimes(1);
   });
