@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadEnv } from "../src/config/env.js";
-import { openDb, SecretStore } from "../src/db/index.js";
+import { openDb } from "../src/db/index.js";
 import type { InstallationApi } from "../src/github/app.js";
 import { buildProviders } from "../src/providers/index.js";
 import { ReviewService } from "../src/review/service.js";
