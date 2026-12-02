@@ -117,7 +117,8 @@ export function registerHistoryPages(app: FastifyInstance, ctx: WebContext): voi
 
   app.get("/app/usage", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const p = (req.query as { period?: string }).period ?? "30";
-    const [label, days] = PERIODS[p] ?? PERIODS["30"]!;
+    // Propriétés propres seulement : « toString » ou « __proto__ » retombent sur 30 jours.
+    const [label, days] = (Object.hasOwn(PERIODS, p) ? PERIODS[p] : undefined) ?? PERIODS["30"]!;
     const since = days === undefined ? undefined : sqlDate(now() - days * 86_400_000);
     const links = Object.entries(PERIODS)
       .map(([k, [l]]) => (l === label ? `<strong>${esc(l)}</strong>` : `<a href="/app/usage?period=${k}">${esc(l)}</a>`))

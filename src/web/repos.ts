@@ -18,6 +18,8 @@ const STRATEGY_LABELS: Record<ReviewStrategy, string> = {
 };
 
 const list = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+/** Branches : séparées par des espaces seulement (Git autorise la virgule dans un nom de branche). */
+const spaced = (s: string) => s.split(/\s+/).filter(Boolean);
 
 /** Valide le formulaire ; retourne les surcharges ou la liste des erreurs. Champ vide = valeur globale. */
 export function parseRepoForm(body: Record<string, unknown>): { overrides?: RepoOverrides; errors: string[] } {
@@ -25,7 +27,7 @@ export function parseRepoForm(body: Record<string, unknown>): { overrides?: Repo
   const errors: string[] = [];
   const authors = list(str("allowed_authors").toLowerCase());
   if (authors.length > 100 || authors.some((a) => !LOGIN.test(a))) errors.push("Auteurs : logins GitHub invalides.");
-  const branches = list(str("target_branches"));
+  const branches = spaced(str("target_branches"));
   if (branches.length > 50 || branches.some((b) => !BRANCH.test(b))) errors.push("Branches : noms invalides.");
   const language = str("language");
   if (language.length > 40) errors.push("Langue : 40 caractères au plus.");
@@ -105,34 +107,44 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
     return OWNER.test(owner) && NAME.test(name) ? `${owner}/${name}` : undefined;
   };
 
-  const editPage = (req: FastifyRequest, reply: FastifyReply, repo: string, o: RepoOverrides | undefined, notice = "", status = 200) => {
+  /** `form` : valeurs soumises, réaffichées telles quelles après une erreur de validation. */
+  const editPage = (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    repo: string,
+    o: RepoOverrides | undefined,
+    notice = "",
+    status = 200,
+    form?: Record<string, unknown>,
+  ) => {
     const csrf = (req as AuthedRequest).session.csrf;
     const gs = g();
-    const v = (x: string | null | undefined) => esc(x ?? "");
+    const raw = (k: string) => (form && typeof form[k] === "string" ? (form[k] as string) : undefined);
+    const v = (x: string | null | undefined, k?: string) => esc((k && form ? raw(k) : x) ?? "");
     const opt = (val: string, label: string, cur: string) => `<option value="${val}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
     const body =
       notice +
       `<p><a href="/app/repos">← Dépôts</a> · <a href="https://github.com/${esc(repo)}">Voir sur GitHub</a></p>` +
       `<p class="muted">Champ vide = valeur globale (indiquée en gris).</p>` +
       `<form method="post" action="/app/repos/${esc(repo)}">${csrfField(csrf)}` +
-      `<label><input type="checkbox" name="enabled"${o?.enabled === false ? "" : " checked"}> Relire les PR de ce dépôt</label>` +
-      `<label for="allowed_authors">Auteurs autorisés (logins GitHub, séparés par des virgules)</label>` +
-      `<input id="allowed_authors" name="allowed_authors" size="60" value="${v(o?.allowedAuthors?.join(", "))}" placeholder="${esc(gs.allowedAuthors.join(", "))}">` +
-      `<label for="target_branches">Branches cibles relues (<code>*</code> = toutes)</label>` +
-      `<input id="target_branches" name="target_branches" size="60" value="${v(o?.targetBranches?.join(", "))}" placeholder="${esc(gs.targetBranches.join(", "))}">` +
+      `<label><input type="checkbox" name="enabled"${(form ? form.enabled === "on" : o?.enabled !== false) ? " checked" : ""}> Relire les PR de ce dépôt</label>` +
+      `<label for="allowed_authors">Auteurs autorisés (logins GitHub, séparés par des virgules ou des espaces)</label>` +
+      `<input id="allowed_authors" name="allowed_authors" size="60" value="${v(o?.allowedAuthors?.join(", "), "allowed_authors")}" placeholder="${esc(gs.allowedAuthors.join(", "))}">` +
+      `<label for="target_branches">Branches cibles relues, séparées par des espaces (<code>*</code> = toutes)</label>` +
+      `<input id="target_branches" name="target_branches" size="60" value="${v(o?.targetBranches?.join(" "), "target_branches")}" placeholder="${esc(gs.targetBranches.join(" "))}">` +
       `<label for="language">Langue des revues</label>` +
-      `<input id="language" name="language" maxlength="40" value="${v(o?.language)}" placeholder="${esc(gs.language)}">` +
+      `<input id="language" name="language" maxlength="40" value="${v(o?.language, "language")}" placeholder="${esc(gs.language)}">` +
       `<label for="instructions">Consignes de revue pour ce dépôt</label>` +
-      `<textarea id="instructions" name="instructions" maxlength="4000" placeholder="${esc(gs.instructions ?? "")}">${v(o?.instructions)}</textarea>` +
+      `<textarea id="instructions" name="instructions" maxlength="4000" placeholder="${esc(gs.instructions ?? "")}">${v(o?.instructions, "instructions")}</textarea>` +
       `<label for="publish_mode">Publication</label><select id="publish_mode" name="publish_mode">` +
-      opt("", `Valeur globale (${PUBLISH_LABELS[gs.publishMode]})`, o?.publishMode ?? "") +
-      opt("comment", PUBLISH_LABELS.comment, o?.publishMode ?? "") +
-      opt("request-changes", PUBLISH_LABELS["request-changes"], o?.publishMode ?? "") +
+      opt("", `Valeur globale (${PUBLISH_LABELS[gs.publishMode]})`, (form ? raw("publish_mode") : o?.publishMode) ?? "") +
+      opt("comment", PUBLISH_LABELS.comment, (form ? raw("publish_mode") : o?.publishMode) ?? "") +
+      opt("request-changes", PUBLISH_LABELS["request-changes"], (form ? raw("publish_mode") : o?.publishMode) ?? "") +
       `</select>` +
       `<label for="review_strategy">Mode de revue</label><select id="review_strategy" name="review_strategy">` +
-      opt("", `Valeur globale (${STRATEGY_LABELS[gs.reviewStrategy]})`, o?.reviewStrategy ?? "") +
-      opt("simple", STRATEGY_LABELS.simple, o?.reviewStrategy ?? "") +
-      opt("agent", STRATEGY_LABELS.agent, o?.reviewStrategy ?? "") +
+      opt("", `Valeur globale (${STRATEGY_LABELS[gs.reviewStrategy]})`, (form ? raw("review_strategy") : o?.reviewStrategy) ?? "") +
+      opt("simple", STRATEGY_LABELS.simple, (form ? raw("review_strategy") : o?.reviewStrategy) ?? "") +
+      opt("agent", STRATEGY_LABELS.agent, (form ? raw("review_strategy") : o?.reviewStrategy) ?? "") +
       `</select><p class="muted">Le mode agent exige un identifiant Claude (abonnement ou clé API) ; sinon, ou en cas d'échec, la revue repasse en mode simple.</p>` +
       `<p><button type="submit">Enregistrer</button></p></form>` +
       (o
@@ -150,8 +162,9 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
   app.post("/app/repos/:owner/:name", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const repo = repoOf(req);
     if (!repo) return reply.code(404).send();
-    const { overrides, errors } = parseRepoForm(req.body as Record<string, unknown>);
-    if (!overrides) return editPage(req, reply, repo, store.get(repo), `<p class="error">${errors.map(esc).join("<br>")}</p>`, 400);
+    const body = req.body as Record<string, unknown>;
+    const { overrides, errors } = parseRepoForm(body);
+    if (!overrides) return editPage(req, reply, repo, store.get(repo), `<p class="error">${errors.map(esc).join("<br>")}</p>`, 400, body);
     store.save(repo, overrides);
     req.log.info({ repo, login: (req as AuthedRequest).session.login }, "réglages du dépôt enregistrés");
     return editPage(req, reply, repo, store.get(repo), `<p class="ok">Réglages enregistrés.</p>`);

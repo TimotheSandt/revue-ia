@@ -33,6 +33,13 @@ export class ReviewStore {
     return Number(r.lastInsertRowid);
   }
 
+  /** Enregistre fournisseur, jetons et coût dès la réponse du modèle : une publication GitHub ratée ne les perd pas. */
+  recordUsage(id: number, o: { provider: string; model: string; usage: Usage }): void {
+    this.db
+      .prepare("UPDATE reviews SET provider=?, model=?, input_tokens=?, output_tokens=?, cost_usd=? WHERE id=?")
+      .run(o.provider, o.model, o.usage.inputTokens, o.usage.outputTokens, o.usage.costUsd, id);
+  }
+
   finish(id: number, o: { provider: string; model: string; usage: Usage; summary: string }): void {
     this.db
       .prepare(
@@ -106,7 +113,8 @@ export class ReviewStore {
 
   /**
    * Usage agrégé depuis `since` (format SQLite « AAAA-MM-JJ HH:MM:SS », UTC ; undefined = tout).
-   * `cost` ne somme que les coûts connus ; `unknownCost` compte les appels sans coût (abonnement, tarifs absents).
+   * `cost` ne somme que les coûts connus, y compris ceux d'appels dont la publication a échoué ;
+   * `unknownCost` compte les appels au fournisseur sans coût (abonnement, tarifs absents).
    */
   usage(by: "provider" | "repo" | "month", since?: string): UsageRow[] {
     const key = by === "provider" ? "coalesce(provider, '(aucun)')" : by === "repo" ? "repo" : "substr(started_at, 1, 7)";
@@ -116,7 +124,7 @@ export class ReviewStore {
            SUM(status = 'done') AS done, SUM(status = 'failed') AS failed,
            SUM(kind = 'review') AS reviews, SUM(kind = 'question') AS questions,
            coalesce(SUM(input_tokens), 0) AS inputTokens, coalesce(SUM(output_tokens), 0) AS outputTokens,
-           coalesce(SUM(cost_usd), 0) AS cost, SUM(status = 'done' AND cost_usd IS NULL) AS unknownCost
+           coalesce(SUM(cost_usd), 0) AS cost, SUM(provider IS NOT NULL AND cost_usd IS NULL) AS unknownCost
          FROM reviews WHERE started_at >= ? GROUP BY key ORDER BY ${by === "month" ? "key DESC" : "calls DESC, key"}`,
       )
       .all(since ?? "0000") as unknown as UsageRow[];

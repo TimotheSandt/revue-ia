@@ -18,7 +18,8 @@ describe("formulaire de dépôt", () => {
     const r = parseRepoForm({ enabled: "on", allowed_authors: "Bob, carol  dave", target_branches: "main dev", language: "", instructions: " ", publish_mode: "" });
     expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null, reviewStrategy: null });
     expect(parseRepoForm({}).overrides).toMatchObject({ enabled: false, allowedAuthors: null, targetBranches: null });
-    expect(parseRepoForm({ allowed_authors: " , ," }).overrides?.allowedAuthors).toBeNull(); // pas de liste vide qui bloquerait tout
+    expect(parseRepoForm({ allowed_authors: " , ," }).overrides?.allowedAuthors).toBeNull();
+    expect(parseRepoForm({ target_branches: "release,stable main" }).overrides?.targetBranches).toEqual(["release,stable", "main"]); // virgule permise dans un nom de branche // pas de liste vide qui bloquerait tout
   });
 
   it("refuse les valeurs invalides", () => {
@@ -114,8 +115,11 @@ describe("pages Dépôts", () => {
     const page = await b.get("/app/repos/Timothe/revuo");
     expect(page.statusCode).toBe(200);
     const csrf = csrfOf(page.body);
-    const bad = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, allowed_authors: "pas valide!" });
+    const bad = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, allowed_authors: "pas valide!", instructions: "Mes consignes", review_strategy: "agent" });
     expect(bad.statusCode).toBe(400);
+    expect(bad.body).toContain("Mes consignes"); // saisie conservée après l'erreur
+    expect(bad.body).toContain('value="pas valide!"');
+    expect(bad.body).toContain('<option value="agent" selected>');
     const ok = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, enabled: "on", allowed_authors: "timothe, bob", instructions: "</textarea><script>alert(1)</script>", publish_mode: "request-changes" });
     expect(ok.body).toContain("Réglages enregistrés");
     expect(ok.body).not.toContain("<script>alert(1)");
