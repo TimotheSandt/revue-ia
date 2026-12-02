@@ -96,6 +96,7 @@ PROVIDER_ORDER=gemini,claude-api
 ```
 - Tarifs (facultatifs, pour le suivi des coûts) : `<FOURNISSEUR>_PRICE_INPUT_PER_MTOK` et `<FOURNISSEUR>_PRICE_OUTPUT_PER_MTOK` en USD par million de jetons (`MISTRAL_`, `GEMINI_`, `OPENAI_`, `OPENROUTER_`, `OPENAI_COMPAT_`). Sans tarif, OpenRouter reprend le coût renvoyé dans sa réponse ; Ollama compte 0 ; les autres affichent un coût inconnu.
 - Le mode de revue « agent » reste réservé à Claude : avec un autre fournisseur, la revue se fait en mode simple.
+- Ordre propre à un dépôt : page **Dépôts** du site, champ « Ordre des fournisseurs » (vide = `PROVIDER_ORDER`). Exemple : un modèle local gratuit pour un dépôt personnel, Claude pour un dépôt de travail. Le mode agent prend le premier fournisseur Claude de cet ordre.
 - Un modèle local doit avoir un contexte assez long pour le diff et les fichiers liés (32 000 jetons ou plus conseillés) : avec Ollama, réglez `num_ctx` dans un Modelfile ou `OLLAMA_CONTEXT_LENGTH`, sinon le début du prompt est tronqué sans erreur.
 
 ## 7. Démarrer
