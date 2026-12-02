@@ -18,6 +18,7 @@ describe("formulaire de dépôt", () => {
     const r = parseRepoForm({ enabled: "on", allowed_authors: "Bob, carol  dave", target_branches: "main dev", language: "", instructions: " ", publish_mode: "" });
     expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null, reviewStrategy: null });
     expect(parseRepoForm({}).overrides).toMatchObject({ enabled: false, allowedAuthors: null, targetBranches: null });
+    expect(parseRepoForm({ allowed_authors: " , ," }).overrides?.allowedAuthors).toBeNull(); // pas de liste vide qui bloquerait tout
   });
 
   it("refuse les valeurs invalides", () => {
@@ -88,6 +89,16 @@ describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
     });
     expect(t.api.createReview).not.toHaveBeenCalled();
     expect(t.api.reactToComment).not.toHaveBeenCalled();
+  });
+
+  it("une revue en file n'est ni lancée ni publiée si le dépôt est désactivé entre-temps", async () => {
+    const t = service();
+    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null, reviewStrategy: null });
+    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null, reviewStrategy: null });
+    await t.svc.reviewPull(1, "o/r", 1, "pull_request:opened", false); // ce que la file exécute
+    expect(t.api.getPull).not.toHaveBeenCalled();
+    expect(t.complete).not.toHaveBeenCalled();
+    expect(t.api.createReview).not.toHaveBeenCalled();
   });
 });
 

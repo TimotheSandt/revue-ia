@@ -2,6 +2,12 @@ import { z } from "zod";
 
 const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  /**
+   * Adresses des proxys de confiance (syntaxe proxy-addr : IP, CIDR, loopback, linklocal, uniquelocal), séparées par des virgules.
+   * X-Forwarded-For n'est lu qu'à travers ces sauts : une adresse forgée par le client est ignorée. Vide = en-tête ignoré.
+   * Par défaut : Caddy dans le réseau Docker (adresses privées) ou un proxy local.
+   */
+  TRUST_PROXY: z.string().trim().default("loopback,uniquelocal"),
   PUBLIC_URL: z.string().url(),
   DATA_DIR: z.string().default("./data"),
   // 32 octets en base64 (openssl rand -base64 32)

@@ -62,6 +62,8 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-06 | Mode de publication par dépôt prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Mode de revue : voir le lot « mode agent » ci-dessous. |
 | WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
 
+Suites de la revue CodeRabbit de la PR #11 (11 remarques, toutes corrigées) : changement de facteur et fermeture des autres sessions dans une même transaction ; validation TOTP ou code de secours puis promotion de session dans la transaction qui vérifie que la session existe encore (course avec `reset-mfa`) ; codes de secours de 80 bits ; `reset-mfa` distingue facteurs et sessions ; `TRUST_PROXY` (adresses des proxys de confiance) au lieu de `trustProxy: true`, test « X-Forwarded-For forgé » ; `RateLimiter` à purge périodique et nombre de clés borné sans oublier une clé bloquée ; pagination complète des installations et des dépôts (test 101 installations × 1 001 dépôts) ; une revue en file n'est ni lancée ni publiée si le dépôt a été désactivé ; « , » dans les auteurs = valeur globale ; codes TOTP refusés de façon déterministe dans les tests.
+
 ### Lot « historique et coûts » (branche `feat/web-historique`)
 | ID | Preuve |
 |---|---|
@@ -74,7 +76,7 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-06 | `src/review/agent.ts` `AgentReviewer` (Claude Agent SDK, `tools: []`, serveur MCP en mémoire « repo » à trois outils, `allowedTools` limité à ces outils, `canUseTool` refuse tout le reste, environnement réduit à `PATH`, `HOME` et l'identifiant Claude), `src/review/repo-reader.ts` `RepoReader` (lecture de l'arbre du commit par l'API GitHub, chemins `..` refusés, budget de lecture), réglage `review_strategy` par dépôt (migration 6) et `REVIEW_STRATEGY` global, repli sur le mode simple si l'agent est indisponible ou échoue. `tests/review-agent.test.ts` : confinement (`../`, `/proc/self/environ`), plages et binaire, recherche, budget, options du SDK et refus de `Bash`/`Read`/`Write`/`WebFetch`, clé API à défaut de jeton, défaut simple, agent tracé à son nom, replis. **Partiel côté réel** : jamais lancé avec un vrai identifiant Claude (voir GAPS.md). |
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (120 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (123 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
