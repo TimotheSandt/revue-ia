@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { annotateDiff, commentableLines, parseDiff } from "../src/review/diff.js";
+import { userPrompt } from "../src/review/prompt.js";
 import { KeyedQueue } from "../src/review/queue.js";
 import { planPublication, MAX_INLINE } from "../src/review/publish.js";
 import { parseReviewOutput } from "../src/review/schema.js";
@@ -154,5 +155,17 @@ describe("ReviewStore", () => {
     const failed = s.begin("o/r", 2, "shaX", "t", false)!;
     s.fail(failed, "boom");
     expect(s.begin("o/r", 2, "shaX", "t", false)).toBeDefined(); // un échec peut être retenté
+  });
+});
+
+describe("userPrompt : diff incrémental", () => {
+  const pr = { number: 1, title: "T", body: "", draft: false, state: "open", user: { login: "a", type: "User" }, base: { ref: "main" }, head: { sha: "abcdef1", ref: "f" } };
+  const big = { path: "gros.ts", status: "modified" as const, binary: false, lines: [{ kind: "add" as const, newLine: 1, text: "x".repeat(5_000) }] };
+  const ctx = (inc: typeof big[]) => ({ repo: "o/r", pr, diff: [big], incremental: { since: "1234567", diff: inc }, files: [], guidance: [], tree: [] });
+  it("distingue un diff omis d'une absence de changements", () => {
+    const omitted = userPrompt(ctx([big]), [], 4_000);
+    expect(omitted).not.toContain("(aucun changement de code)");
+    expect(omitted).toContain("Fichiers modifiés non inclus ici : gros.ts (trop volumineux)");
+    expect(userPrompt(ctx([]), [], 4_000)).toContain("(aucun changement de code)");
   });
 });
