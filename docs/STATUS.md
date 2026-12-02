@@ -45,8 +45,18 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | SRV-02 | `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`. Image construite (`docker build`, exit 0). Conteneur lancé : `/healthz` 200, webhook sans secret 503, mauvaise signature 401, webhook signé 202 puis erreur loguée « App GitHub non configurée » (câblage `index.ts` → `ReviewService` prouvé), `/setup` 401 sans bon jeton et 200 avec, processus non-root (uid 1000). `docker compose config -q` valide, `caddy validate` : « Valid configuration ». |
 | DOC-01 | `docs/INSTALLATION.md` (VPS, DNS, durcissement, Docker, config, démarrage, création de l'app, vérification, exploitation, dépannage), `README.md`, `deploy/backup.sh`. **Partiel** : jamais suivie sur un vrai VPS vierge. |
 
+## M2 : site de configuration
+
+### Lot « authentification » (branche `feat/web-auth`)
+| ID | Preuve |
+|---|---|
+| WEB-01 | `src/web/index.ts` `registerWeb` : `/auth/github` (état aléatoire lié au navigateur par cookie), `/auth/github/callback` (échange du code, `GET /user`, contrôle `WEB_ALLOWED_LOGINS`, jeton utilisateur jamais conservé) ; `buildManifest` déclare `callback_urls`. `tests/web-auth.test.ts` « connexion GitHub » : 7 cas (redirection, état forgé ou venant d'un autre navigateur, compte non autorisé, code refusé, cookie `HttpOnly; Secure; SameSite=Lax`, empreinte seule en base). |
+| WEB-02 | `src/web/sessions.ts` `SessionStore` (migration 3, SHA-256 de l'identifiant, expiration), `checkCsrf` (jeton de session + contrôle `Origin`), `src/web/ratelimit.ts` `RateLimiter`, en-têtes CSP/`X-Frame-Options`/`nosniff` (hook `onSend`) ; tests : CSRF absent, faux ou autre origine → 403, déconnexion, expiration, 21ᵉ tentative → 429, en-têtes, aucune balise `<script>` ni `style=` en ligne. |
+| WEB-03 | `src/web/totp.ts` (RFC 6238, vecteurs RFC 4226 et 6238 vérifiés, tolérance ±1 pas, anti-rejeu), `src/web/mfa-store.ts` `MfaStore` (secret chiffré AES-GCM, 10 codes de secours stockés en SHA-256, usage unique), `src/web/mfa.ts` (inscription obligatoire à la première connexion, renouvellement de l'identifiant de session après le second facteur, 10 essais par compte), `src/cli/reset-mfa.ts` ; `tests/totp.test.ts`, `tests/web-auth.test.ts` « second facteur TOTP » : 6 cas. |
+| WEB-04 | `src/web/mfa.ts` routes `/app/security/passkeys/*` et `/login/2fa/passkey/*` (`@simplewebauthn/server`, défi à usage unique de 5 min, compteur mis à jour), script navigateur `/static/passkey.js` ; tests avec un authentificateur logiciel P-256 (`tests/web-helpers.ts` `SoftAuthenticator`) : ajout puis connexion, autre origine refusée, défi rejoué refusé, CSRF exigé, dernier facteur non retirable. **Navigateur réel** : Chromium (Playwright) avec authentificateur virtuel WebAuthn, serveur `node dist/index.js` : ajout de la passkey puis connexion par passkey jusqu'à `/app` (« Tableau de bord »), le 2026-12-02. |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (58 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (88 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités

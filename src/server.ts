@@ -1,8 +1,11 @@
+import type { DatabaseSync } from "node:sqlite";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Env } from "./config/env.js";
 import type { SecretStore } from "./db/index.js";
 import { registerSetupRoutes } from "./github/manifest.js";
 import { verifySignature } from "./github/signature.js";
+import { registerWeb } from "./web/index.js";
+import { registerMfa } from "./web/mfa.js";
 
 export interface WebhookEvent {
   event: string;
@@ -15,6 +18,9 @@ export interface ServerDeps {
   secrets: SecretStore;
   onWebhook: (e: WebhookEvent) => void | Promise<void>;
   fetch?: typeof fetch;
+  /** Base de données : active le site de configuration (/login, /app). */
+  db?: DatabaseSync;
+  now?: () => number;
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
@@ -31,6 +37,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   registerSetupRoutes(app, { env: deps.env, secrets: deps.secrets, fetch: deps.fetch });
+
+  if (deps.db) {
+    const web = registerWeb(app, { env: deps.env, secrets: deps.secrets, db: deps.db, fetch: deps.fetch, now: deps.now });
+    registerMfa(app, web);
+  }
 
   app.get("/healthz", async () => ({ status: "ok" }));
 

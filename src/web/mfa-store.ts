@@ -1,0 +1,129 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { decrypt, encrypt } from "../config/crypto.js";
+
+export interface Passkey {
+  credentialId: string;
+  publicKey: Uint8Array;
+  counter: number;
+  transports: string[];
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const normalizeCode = (c: string) => c.replace(/[\s-]/g, "").toLowerCase();
+
+/** Facteurs de second niveau : TOTP (secret chiffré), codes de secours (empreintes), passkeys. */
+export class MfaStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly masterKey: string,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  totp(login: string): { secret: string; confirmed: boolean; lastStep: number } | undefined {
+    const row = this.db.prepare("SELECT secret_encrypted, confirmed, last_step FROM mfa_totp WHERE login = ?").get(login) as
+      | { secret_encrypted: string; confirmed: number; last_step: number }
+      | undefined;
+    return row ? { secret: decrypt(row.secret_encrypted, this.masterKey), confirmed: row.confirmed === 1, lastStep: row.last_step } : undefined;
+  }
+
+  /** Enregistre un secret en attente de confirmation (remplace un secret non confirmé). */
+  setPendingTotp(login: string, secret: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO mfa_totp (login, secret_encrypted, confirmed, last_step) VALUES (?, ?, 0, 0)
+         ON CONFLICT(login) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, confirmed = 0, last_step = 0`,
+      )
+      .run(login, encrypt(secret, this.masterKey));
+  }
+
+  confirmTotp(login: string, step: number): void {
+    this.db.prepare("UPDATE mfa_totp SET confirmed = 1, last_step = ? WHERE login = ?").run(step, login);
+  }
+
+  /** Mémorise le dernier pas accepté (un code ne sert qu'une fois). */
+  useTotpStep(login: string, step: number): void {
+    this.db.prepare("UPDATE mfa_totp SET last_step = ? WHERE login = ? AND last_step < ?").run(step, login, step);
+  }
+
+  deleteTotp(login: string): void {
+    this.db.prepare("DELETE FROM mfa_totp WHERE login = ?").run(login);
+  }
+
+  /** Remplace les codes de secours ; retourne les 10 nouveaux codes en clair (affichés une seule fois). */
+  regenerateBackupCodes(login: string): string[] {
+    const codes = Array.from({ length: 10 }, () => {
+      const raw = randomBytes(8).toString("hex").slice(0, 10);
+      return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+    });
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM mfa_backup_codes WHERE login = ?").run(login);
+      const st = this.db.prepare("INSERT INTO mfa_backup_codes (login, code_hash) VALUES (?, ?)");
+      for (const c of codes) st.run(login, sha(normalizeCode(c)));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return codes;
+  }
+
+  /** Consomme un code de secours ; true s'il était valide et inutilisé. */
+  useBackupCode(login: string, code: string): boolean {
+    const r = this.db
+      .prepare("UPDATE mfa_backup_codes SET used_at = ? WHERE login = ? AND code_hash = ? AND used_at IS NULL")
+      .run(this.now(), login, sha(normalizeCode(code)));
+    return Number(r.changes) > 0;
+  }
+
+  remainingBackupCodes(login: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM mfa_backup_codes WHERE login = ? AND used_at IS NULL").get(login) as { n: number };
+    return Number(row.n);
+  }
+
+  passkeys(login: string): Passkey[] {
+    const rows = this.db
+      .prepare("SELECT credential_id, public_key, counter, transports, name, created_at, last_used_at FROM mfa_passkeys WHERE login = ? ORDER BY created_at")
+      .all(login) as { credential_id: string; public_key: string; counter: number; transports: string; name: string; created_at: number; last_used_at: number | null }[];
+    return rows.map((r) => ({
+      credentialId: r.credential_id,
+      publicKey: new Uint8Array(Buffer.from(r.public_key, "base64url")),
+      counter: Number(r.counter),
+      transports: JSON.parse(r.transports) as string[],
+      name: r.name,
+      createdAt: Number(r.created_at),
+      lastUsedAt: r.last_used_at === null ? null : Number(r.last_used_at),
+    }));
+  }
+
+  addPasskey(login: string, p: { credentialId: string; publicKey: Uint8Array; counter: number; transports: string[]; name: string }): void {
+    this.db
+      .prepare("INSERT INTO mfa_passkeys (credential_id, login, public_key, counter, transports, name, created_at) VALUES (?,?,?,?,?,?,?)")
+      .run(p.credentialId, login, Buffer.from(p.publicKey).toString("base64url"), p.counter, JSON.stringify(p.transports), p.name.slice(0, 60), this.now());
+  }
+
+  touchPasskey(credentialId: string, counter: number): void {
+    this.db.prepare("UPDATE mfa_passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ?").run(counter, this.now(), credentialId);
+  }
+
+  deletePasskey(login: string, credentialId: string): boolean {
+    return Number(this.db.prepare("DELETE FROM mfa_passkeys WHERE login = ? AND credential_id = ?").run(login, credentialId).changes) > 0;
+  }
+
+  /** Au moins un facteur utilisable : TOTP confirmé ou passkey. */
+  hasFactor(login: string): boolean {
+    return this.totp(login)?.confirmed === true || this.passkeys(login).length > 0;
+  }
+
+  /** Efface tous les facteurs d'un compte (procédure de récupération). */
+  resetAll(login: string): void {
+    this.db.prepare("DELETE FROM mfa_totp WHERE login = ?").run(login);
+    this.db.prepare("DELETE FROM mfa_backup_codes WHERE login = ?").run(login);
+    this.db.prepare("DELETE FROM mfa_passkeys WHERE login = ?").run(login);
+    this.db.prepare("DELETE FROM sessions WHERE login = ?").run(login);
+  }
+}

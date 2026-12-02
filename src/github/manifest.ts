@@ -10,6 +10,9 @@ export function buildManifest(env: Pick<Env, "APP_NAME" | "PUBLIC_URL">) {
     url: base,
     hook_attributes: { url: `${base}/webhooks/github`, active: true },
     redirect_url: `${base}/setup/callback`,
+    // Connexion au site de configuration (OAuth de l'app GitHub).
+    callback_urls: [`${base}/auth/github/callback`],
+    request_oauth_on_install: false,
     public: false,
     // Permissions minimales : lire le code, écrire revues et commentaires.
     default_permissions: { metadata: "read", contents: "read", pull_requests: "write", issues: "write" },

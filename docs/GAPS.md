@@ -17,4 +17,9 @@
 - Réglages de revue (mode, langue, consignes, branches) globaux via variables d'environnement en M1 ; par dépôt en M2 (WEB-05/06).
 - Prompt de revue non évalué sur des PR réelles : qualité et ton à ajuster après les premiers essais.
 - `deploy/backup.sh` non exécuté (nécessite `docker compose up`, donc un `.env` réel) ; restauration décrite mais jamais jouée.
+- M2 : connexion OAuth (`/auth/github/callback`) testée avec un faux `fetch` seulement : à essayer contre github.com au premier déploiement. Une app créée avant M2 doit recevoir la Callback URL à la main (doc d'installation, étape 8).
+- M2 : passkeys vérifiées avec l'authentificateur virtuel de Chromium et un authentificateur logiciel, pas avec un appareil réel (Touch ID, Windows Hello, YubiKey).
+- M2 : la toute première inscription TOTP n'est protégée que par la connexion GitHub (pas de facteur antérieur) : documenté dans la section Sécurité de l'installation.
+- M2 : limitation de débit et défis WebAuthn en mémoire : remis à zéro au redémarrage, valables pour une seule instance.
+- M2 : htmx prévu par ARCHITECTURE.md non utilisé à ce stade (formulaires HTML classiques suffisent) ; à introduire seulement si une page en a besoin.
 - Prix et nom de gamme Hetzner à vérifier le jour de la location.

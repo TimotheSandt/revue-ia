@@ -40,6 +40,38 @@ const MIGRATIONS: string[] = [
      id TEXT PRIMARY KEY,
      received_at TEXT NOT NULL DEFAULT (datetime('now'))
    )`,
+  `CREATE TABLE sessions (
+     id_hash TEXT PRIMARY KEY,
+     login TEXT NOT NULL,
+     github_id INTEGER NOT NULL,
+     csrf TEXT NOT NULL,
+     mfa_ok INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   );
+   CREATE INDEX idx_sessions_login ON sessions(login);
+   CREATE TABLE mfa_totp (
+     login TEXT PRIMARY KEY,
+     secret_encrypted TEXT NOT NULL,
+     confirmed INTEGER NOT NULL DEFAULT 0,
+     last_step INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE mfa_backup_codes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     login TEXT NOT NULL,
+     code_hash TEXT NOT NULL,
+     used_at INTEGER
+   );
+   CREATE TABLE mfa_passkeys (
+     credential_id TEXT PRIMARY KEY,
+     login TEXT NOT NULL,
+     public_key TEXT NOT NULL,
+     counter INTEGER NOT NULL,
+     transports TEXT NOT NULL DEFAULT '[]',
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     last_used_at INTEGER
+   )`,
 ];
 
 export function openDb(path: string): DatabaseSync {
