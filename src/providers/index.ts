@@ -146,6 +146,7 @@ export function buildProviders(env: Env, keys: ProviderKeys = {}, order: readonl
             baseUrl: env.OLLAMA_BASE_URL,
             apiKey: keys.ollamaApiKey ?? env.OLLAMA_API_KEY,
             model: env.OLLAMA_MODEL,
+            headers: env.OLLAMA_EXTRA_HEADERS,
             // Modèle local : rien n'est facturé.
             defaultCost: 0,
           })
@@ -157,6 +158,7 @@ export function buildProviders(env: Env, keys: ProviderKeys = {}, order: readonl
             baseUrl: env.OPENAI_COMPAT_BASE_URL,
             apiKey: keys.openaiCompatApiKey ?? env.OPENAI_COMPAT_API_KEY,
             model: env.OPENAI_COMPAT_MODEL,
+            headers: env.OPENAI_COMPAT_EXTRA_HEADERS,
             pricePerMTok: priceOf(env.OPENAI_COMPAT_PRICE_INPUT_PER_MTOK, env.OPENAI_COMPAT_PRICE_OUTPUT_PER_MTOK),
           })
         : undefined,

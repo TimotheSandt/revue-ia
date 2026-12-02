@@ -3,6 +3,30 @@ import { isProviderId, PROVIDER_IDS } from "../providers/ids.js";
 
 const price = z.coerce.number().nonnegative().optional();
 const optUrl = z.string().trim().url().optional();
+/** En-têtes supplémentaires en JSON (ex. jeton de service Cloudflare Access) : objet de chaînes, noms d'en-tête valides. */
+const headersJson = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    if (!v?.trim()) return undefined;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(v);
+    } catch {
+      ctx.addIssue({ code: "custom", message: 'JSON attendu, ex. {"CF-Access-Client-Id":"…"}' });
+      return z.NEVER;
+    }
+    const ok =
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.entries(parsed).every(([k, val]) => /^[A-Za-z0-9-]{1,100}$/.test(k) && typeof val === "string" && !/[\r\n]/.test(val));
+    if (!ok) {
+      ctx.addIssue({ code: "custom", message: "objet JSON de chaînes, noms d'en-tête en lettres, chiffres et tirets" });
+      return z.NEVER;
+    }
+    return parsed as Record<string, string>;
+  });
 
 const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -51,10 +75,13 @@ const schema = z.object({
   OLLAMA_BASE_URL: optUrl,
   OLLAMA_MODEL: z.string().min(1).optional(),
   OLLAMA_API_KEY: z.string().min(1).optional(),
+  // En-têtes ajoutés aux appels (JSON), ex. jeton de service Cloudflare Access (docs/TUNNELS.md)
+  OLLAMA_EXTRA_HEADERS: headersJson,
   // Autre API compatible OpenAI (vLLM, LM Studio, hébergeur tiers) : URL, modèle, clé facultative
   OPENAI_COMPAT_BASE_URL: optUrl,
   OPENAI_COMPAT_MODEL: z.string().min(1).optional(),
   OPENAI_COMPAT_API_KEY: z.string().min(1).optional(),
+  OPENAI_COMPAT_EXTRA_HEADERS: headersJson,
   OPENAI_COMPAT_PRICE_INPUT_PER_MTOK: price,
   OPENAI_COMPAT_PRICE_OUTPUT_PER_MTOK: price,
   // Ordre de repli des fournisseurs (identifiants de PROVIDER_IDS, séparés par des virgules)

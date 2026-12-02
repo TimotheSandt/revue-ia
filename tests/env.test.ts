@@ -23,4 +23,13 @@ describe("loadEnv", () => {
   it("refuse une URL de fournisseur local invalide", () => {
     expect(() => loadEnv({ ...base, OLLAMA_BASE_URL: "pas une url" })).toThrow(/OLLAMA_BASE_URL/);
   });
+  it("lit les en-têtes supplémentaires en JSON et refuse les valeurs dangereuses", () => {
+    const h = '{"CF-Access-Client-Id":"id.access","CF-Access-Client-Secret":"s"}';
+    expect(loadEnv({ ...base, OLLAMA_EXTRA_HEADERS: h }).OLLAMA_EXTRA_HEADERS).toEqual({ "CF-Access-Client-Id": "id.access", "CF-Access-Client-Secret": "s" });
+    expect(loadEnv({ ...base, OLLAMA_EXTRA_HEADERS: " " }).OLLAMA_EXTRA_HEADERS).toBeUndefined();
+    expect(() => loadEnv({ ...base, OLLAMA_EXTRA_HEADERS: "CF-Access-Client-Id: x" })).toThrow(/OLLAMA_EXTRA_HEADERS.*JSON attendu/);
+    expect(() => loadEnv({ ...base, OPENAI_COMPAT_EXTRA_HEADERS: '{"X-A":"1\\r\\nX-B: 2"}' })).toThrow(/OPENAI_COMPAT_EXTRA_HEADERS/);
+    expect(() => loadEnv({ ...base, OPENAI_COMPAT_EXTRA_HEADERS: '{"bad name":"v"}' })).toThrow(/OPENAI_COMPAT_EXTRA_HEADERS/);
+    expect(() => loadEnv({ ...base, OPENAI_COMPAT_EXTRA_HEADERS: '["a"]' })).toThrow(/OPENAI_COMPAT_EXTRA_HEADERS/);
+  });
 });

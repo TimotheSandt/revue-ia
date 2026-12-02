@@ -215,3 +215,21 @@ describe("agentCredentials suit l'ordre du dépôt (PRV-08)", () => {
     expect(agentCredentials(env, {}, ["gemini"])).toBeUndefined();
   });
 });
+
+describe("en-têtes supplémentaires des fournisseurs locaux (DOC-02)", () => {
+  it("transmet OLLAMA_EXTRA_HEADERS, par exemple le jeton Cloudflare Access", async () => {
+    const f = mockFetch({ choices: [{ message: { content: "ok" } }] });
+    vi.stubGlobal("fetch", f);
+    try {
+      const env = loadEnv({
+        PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64"), PROVIDER_ORDER: "ollama",
+        OLLAMA_BASE_URL: "https://ollama.example.com/v1", OLLAMA_MODEL: "qwen",
+        OLLAMA_EXTRA_HEADERS: '{"CF-Access-Client-Id":"id","CF-Access-Client-Secret":"secret"}',
+      });
+      await buildProviders(env)[0]!.complete(req);
+      expect(sent(f).headers).toMatchObject({ "CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "secret", "content-type": "application/json" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
