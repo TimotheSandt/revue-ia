@@ -9,3 +9,4 @@ coverage/
 *.sqlite-*
 data/
 .DS_Store
+deploy/backups/

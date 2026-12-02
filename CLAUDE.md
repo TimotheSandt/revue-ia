@@ -1,4 +1,4 @@
-# revue-ia
+# revue-ia (app GitHub : Revuo)
 
 Service auto-hébergé de revue de code par IA pour GitHub (nom provisoire). Projet générique et open source.
 Une GitHub App relit les PR des dépôts de l'utilisateur ; les dépôts externes sont surveillés par polling et la revue part par mail. Site de configuration protégé (OAuth GitHub + 2FA). Fournisseurs d'IA interchangeables avec repli.
@@ -26,9 +26,14 @@ TypeScript, Node 24, Fastify, Octokit, SQLite, htmx (rendu serveur), Docker Comp
 ## Définition de « terminé »
 Typage et lint sans erreur, tests ajoutés et verts, docs et STATUS à jour, commande de démo fournie. Le non-vérifiable va dans GAPS.md.
 
-## Commandes (à vérifier dès que le code existe, voir STATUS.md)
-`npm ci` · `npm run dev` · `npm run build` · `npm test` · `npm run lint` · `npm run typecheck` · `docker compose -f deploy/docker-compose.yml up`
+## Commandes (vérifiées, voir STATUS.md)
+- `npm ci` · `npm run typecheck` · `npm run lint` · `npm test` · `npm run build`
+- Lancement local : `.env` à la racine (modèle : `deploy/.env.example`), puis `npm run dev`
+- Image : `docker build -f deploy/Dockerfile -t revuo .` ; production : `cd deploy && docker compose up -d --build`
+- Installation complète : `docs/INSTALLATION.md`
 
 ## Pièges
+- `node:sqlite` (Node intégré, expérimental) : pas de better-sqlite3.
+- Les PR sont empilées tant que les précédentes ne sont pas fusionnées : chaque lot est basé sur la branche du lot précédent.
 - Vérifier la signature HMAC des webhooks avant tout traitement.
 - Le jeton d'abonnement Claude consomme le quota de l'abonnement : prévoir le repli sur clé API.

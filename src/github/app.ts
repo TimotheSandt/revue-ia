@@ -1,0 +1,192 @@
+import { createSign } from "node:crypto";
+
+const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+
+/** JWT RS256 d'authentification de l'app GitHub (valable 9 minutes). */
+export function createAppJwt(appId: string, privateKeyPem: string, nowMs = Date.now()): string {
+  const iat = Math.floor(nowMs / 1000) - 60;
+  const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = b64url(JSON.stringify({ iat, exp: iat + 600, iss: appId }));
+  const data = `${header}.${payload}`;
+  const sig = createSign("RSA-SHA256").update(data).sign(privateKeyPem);
+  return `${data}.${b64url(sig)}`;
+}
+
+export class GitHubError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface GitHubClientOptions {
+  appId: string;
+  privateKey: string;
+  fetch?: typeof fetch;
+  baseUrl?: string;
+  now?: () => number;
+}
+
+/** Client minimal de l'API GitHub, authentifié en tant qu'app puis en tant qu'installation. */
+export class GitHubClient {
+  private readonly f: typeof fetch;
+  private readonly base: string;
+  private readonly now: () => number;
+  private readonly tokens = new Map<number, { token: string; expiresAt: number }>();
+
+  constructor(private readonly opts: GitHubClientOptions) {
+    this.f = opts.fetch ?? fetch;
+    this.base = opts.baseUrl ?? "https://api.github.com";
+    this.now = opts.now ?? Date.now;
+  }
+
+  async installationToken(installationId: number): Promise<string> {
+    const cached = this.tokens.get(installationId);
+    if (cached && cached.expiresAt - this.now() > 60_000) return cached.token;
+    const jwt = createAppJwt(this.opts.appId, this.opts.privateKey, this.now());
+    const res = await this.f(`${this.base}/app/installations/${installationId}/access_tokens`, {
+      method: "POST",
+      headers: this.headers(jwt),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new GitHubError(res.status, text, `jeton d'installation refusé (${res.status})`);
+    const json = JSON.parse(text) as { token: string; expires_at: string };
+    this.tokens.set(installationId, { token: json.token, expiresAt: Date.parse(json.expires_at) });
+    return json.token;
+  }
+
+  private headers(token: string, accept = "application/vnd.github+json"): Record<string, string> {
+    return {
+      authorization: `Bearer ${token}`,
+      accept,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "revuo",
+    };
+  }
+
+  /** Appel REST authentifié en tant qu'installation. Retourne le texte brut. */
+  async request(
+    installationId: number,
+    method: string,
+    path: string,
+    opts: { body?: unknown; accept?: string } = {},
+  ): Promise<string> {
+    const token = await this.installationToken(installationId);
+    const headers = this.headers(token, opts.accept);
+    if (opts.body !== undefined) headers["content-type"] = "application/json";
+    const res = await this.f(`${this.base}${path}`, {
+      method,
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new GitHubError(res.status, text, `${method} ${path} : ${res.status}`);
+    return text;
+  }
+
+  /** Interroge l'API en tant qu'app (ex. /app). */
+  async appRequest(path: string): Promise<unknown> {
+    const jwt = createAppJwt(this.opts.appId, this.opts.privateKey, this.now());
+    const res = await this.f(`${this.base}${path}`, { headers: this.headers(jwt) });
+    const text = await res.text();
+    if (!res.ok) throw new GitHubError(res.status, text, `GET ${path} : ${res.status}`);
+    return JSON.parse(text);
+  }
+
+  forInstallation(installationId: number): InstallationApi {
+    return new InstallationApi(this, installationId);
+  }
+}
+
+export interface PullRequestInfo {
+  number: number;
+  title: string;
+  body: string | null;
+  draft: boolean;
+  state: string;
+  user: { login: string; type: string };
+  base: { ref: string };
+  head: { sha: string; ref: string };
+}
+
+export interface ReviewComment {
+  path: string;
+  line: number;
+  side: "RIGHT";
+  body: string;
+}
+
+/** Opérations GitHub utiles à la revue, pour une installation donnée. */
+export class InstallationApi {
+  constructor(
+    private readonly client: GitHubClient,
+    readonly installationId: number,
+  ) {}
+
+  private json<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return this.client.request(this.installationId, method, path, { body }).then((t) => JSON.parse(t) as T);
+  }
+
+  getPull(repo: string, number: number): Promise<PullRequestInfo> {
+    return this.json("GET", `/repos/${repo}/pulls/${number}`);
+  }
+
+  getDiff(repo: string, number: number): Promise<string> {
+    return this.client.request(this.installationId, "GET", `/repos/${repo}/pulls/${number}`, {
+      accept: "application/vnd.github.diff",
+    });
+  }
+
+  compareDiff(repo: string, base: string, head: string): Promise<string> {
+    return this.client.request(this.installationId, "GET", `/repos/${repo}/compare/${base}...${head}`, {
+      accept: "application/vnd.github.diff",
+    });
+  }
+
+  /** Contenu texte d'un fichier à une révision ; undefined s'il n'existe pas. */
+  async getFile(repo: string, path: string, ref: string): Promise<string | undefined> {
+    try {
+      return await this.client.request(
+        this.installationId,
+        "GET",
+        `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`,
+        { accept: "application/vnd.github.raw+json" },
+      );
+    } catch (e) {
+      if (e instanceof GitHubError && e.status === 404) return undefined;
+      throw e;
+    }
+  }
+
+  async listTree(repo: string, ref: string): Promise<string[]> {
+    const t = await this.json<{ tree: { path: string; type: string }[] }>(
+      "GET",
+      `/repos/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`,
+    );
+    return t.tree.filter((n) => n.type === "blob").map((n) => n.path);
+  }
+
+  createReview(
+    repo: string,
+    number: number,
+    review: { commitId: string; body: string; event: "COMMENT" | "REQUEST_CHANGES"; comments: ReviewComment[] },
+  ): Promise<{ id: number }> {
+    return this.json("POST", `/repos/${repo}/pulls/${number}/reviews`, {
+      commit_id: review.commitId,
+      body: review.body,
+      event: review.event,
+      comments: review.comments,
+    });
+  }
+
+  createIssueComment(repo: string, number: number, body: string): Promise<{ id: number }> {
+    return this.json("POST", `/repos/${repo}/issues/${number}/comments`, { body });
+  }
+
+  async reactToComment(repo: string, commentId: number, content: "eyes" | "+1"): Promise<void> {
+    await this.json("POST", `/repos/${repo}/issues/comments/${commentId}/reactions`, { content });
+  }
+}

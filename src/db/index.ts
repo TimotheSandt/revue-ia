@@ -9,6 +9,37 @@ const MIGRATIONS: string[] = [
      value_encrypted TEXT NOT NULL,
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    )`,
+  `CREATE TABLE reviews (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     repo TEXT NOT NULL,
+     pr_number INTEGER NOT NULL,
+     head_sha TEXT NOT NULL,
+     trigger TEXT NOT NULL,
+     status TEXT NOT NULL,
+     provider TEXT,
+     model TEXT,
+     input_tokens INTEGER,
+     output_tokens INTEGER,
+     cost_usd REAL,
+     summary TEXT,
+     error TEXT,
+     started_at TEXT NOT NULL DEFAULT (datetime('now')),
+     finished_at TEXT
+   );
+   CREATE INDEX idx_reviews_pr ON reviews(repo, pr_number);
+   CREATE TABLE findings (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     review_id INTEGER NOT NULL REFERENCES reviews(id),
+     path TEXT NOT NULL,
+     line INTEGER NOT NULL,
+     severity TEXT NOT NULL,
+     title TEXT NOT NULL,
+     placed INTEGER NOT NULL
+   );
+   CREATE TABLE deliveries (
+     id TEXT PRIMARY KEY,
+     received_at TEXT NOT NULL DEFAULT (datetime('now'))
+   )`,
 ];
 
 export function openDb(path: string): DatabaseSync {
