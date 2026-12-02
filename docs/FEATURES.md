@@ -12,15 +12,15 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | GH-01 | Manifeste de création de l'app en un clic, permissions minimales | Fait |
 | GH-02 | Réception webhooks avec vérification HMAC | Fait |
 | GH-03 | Jetons d'installation et client API | Fait |
-| REV-01 | Filtre auteur autorisé et branche cible | Absent |
-| REV-02 | Contexte : diff, fichiers liés, structure, CLAUDE.md/README | Absent |
-| REV-03 | Sortie IA structurée validée par schéma | Absent |
-| REV-04 | Publication résumé + commentaires de ligne | Absent |
-| REV-05 | Revue incrémentale à chaque push | Absent |
-| REV-06 | Réponse aux mentions `@app` | Absent |
+| REV-01 | Filtre auteur autorisé et branche cible | Fait |
+| REV-02 | Contexte : diff, fichiers liés, structure, CLAUDE.md/README | Fait |
+| REV-03 | Sortie IA structurée validée par schéma | Fait |
+| REV-04 | Publication résumé + commentaires de ligne | Fait |
+| REV-05 | Revue incrémentale à chaque push | Fait |
+| REV-06 | Réponse aux mentions `@app` | Fait |
 | PRV-01 | Interface Provider commune + repli | Fait |
-| PRV-02 | Claude par clé API | Fait |
-| PRV-03 | Claude par abonnement (jeton `setup-token`, Agent SDK) | Fait |
+| PRV-02 | Claude par clé API | Partiel |
+| PRV-03 | Claude par abonnement (jeton `setup-token`, Agent SDK) | Partiel |
 | DOC-01 | Doc d'installation du VPS vide au service en ligne | Absent |
 
 ## M2 : site de configuration

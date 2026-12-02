@@ -1,0 +1,197 @@
+import type { Env } from "../config/env.js";
+import { GitHubError, type InstallationApi } from "../github/app.js";
+import { completeWithFallback, type Provider } from "../providers/index.js";
+import { gatherContext } from "./context.js";
+import { questionPrompt, questionSystemPrompt, systemPrompt, userPrompt } from "./prompt.js";
+import { planPublication } from "./publish.js";
+import { KeyedQueue } from "./queue.js";
+import { parseReviewOutput } from "./schema.js";
+import type { ReviewStore } from "./store.js";
+
+export interface Logger {
+  info(o: object, msg?: string): void;
+  warn(o: object, msg?: string): void;
+  error(o: object, msg?: string): void;
+}
+
+export interface ServiceDeps {
+  env: Env;
+  store: ReviewStore;
+  providers: () => Provider[];
+  getApi: (installationId: number) => Promise<InstallationApi>;
+  /** Identifiant de l'app (slug), connu une fois l'app créée. */
+  botSlug: () => string | undefined;
+  log: Logger;
+  queue?: KeyedQueue;
+}
+
+interface PullRequestPayload {
+  action: string;
+  installation?: { id: number };
+  repository: { full_name: string };
+  pull_request: { number: number; draft?: boolean; user: { login: string; type: string }; base: { ref: string }; head: { sha: string } };
+}
+
+interface CommentPayload {
+  action: string;
+  installation?: { id: number };
+  repository: { full_name: string };
+  issue?: { number: number; pull_request?: object };
+  pull_request?: { number: number };
+  comment: { id: number; body: string; user: { login: string; type: string } };
+}
+
+const REVIEW_ACTIONS = new Set(["opened", "synchronize", "reopened", "ready_for_review"]);
+const REVIEW_WORDS = /^(review|relis|relire|relecture|revue|re-?review)\b/i;
+
+export class ReviewService {
+  private readonly queue: KeyedQueue;
+
+  constructor(private readonly d: ServiceDeps) {
+    this.queue = d.queue ?? new KeyedQueue(2);
+  }
+
+  private get botName(): string {
+    return this.d.env.APP_NAME;
+  }
+
+  private isAllowed(login: string): boolean {
+    return this.d.env.ALLOWED_AUTHORS.includes(login.toLowerCase());
+  }
+
+  private branchAllowed(branch: string): boolean {
+    const t = this.d.env.TARGET_BRANCHES;
+    return t.includes("*") || t.includes(branch);
+  }
+
+  /** Point d'entrée des webhooks. Retourne quand le traitement est terminé. */
+  async handle(event: string, deliveryId: string, payload: unknown): Promise<void> {
+    if (!this.d.store.claimDelivery(deliveryId)) {
+      this.d.log.info({ deliveryId }, "livraison déjà traitée");
+      return;
+    }
+    if (event === "pull_request") return this.onPullRequest(payload as PullRequestPayload);
+    if (event === "issue_comment" || event === "pull_request_review_comment") {
+      return this.onComment(payload as CommentPayload);
+    }
+  }
+
+  private async onPullRequest(p: PullRequestPayload): Promise<void> {
+    if (!REVIEW_ACTIONS.has(p.action) || !p.installation) return;
+    const pr = p.pull_request;
+    const repo = p.repository.full_name;
+    const skip = (reason: string) => this.d.log.info({ repo, pr: pr.number, reason }, "PR ignorée");
+    if (pr.draft) return skip("brouillon");
+    if (pr.user.type === "Bot") return skip("auteur bot");
+    if (!this.isAllowed(pr.user.login)) return skip(`auteur non autorisé (${pr.user.login})`);
+    if (!this.branchAllowed(pr.base.ref)) return skip(`branche cible ${pr.base.ref}`);
+    await this.queue.enqueue(`${repo}#${pr.number}`, () =>
+      this.reviewPull(p.installation!.id, repo, pr.number, "pull_request:" + p.action, false),
+    );
+  }
+
+  private async onComment(p: CommentPayload): Promise<void> {
+    if (p.action !== "created" || !p.installation) return;
+    const number = p.issue ? (p.issue.pull_request ? p.issue.number : undefined) : p.pull_request?.number;
+    const slug = this.d.botSlug();
+    if (number === undefined || !slug) return;
+    if (p.comment.user.type === "Bot" || p.comment.user.login.toLowerCase() === `${slug}[bot]`) return;
+    const mention = new RegExp(`(^|[^\\w@])@${slug.replace(/[^\w-]/g, "")}(\\[bot\\])?\\b`, "i");
+    if (!mention.test(p.comment.body)) return;
+    const repo = p.repository.full_name;
+    if (!this.isAllowed(p.comment.user.login)) {
+      this.d.log.info({ repo, user: p.comment.user.login }, "mention d'un utilisateur non autorisé ignorée");
+      return;
+    }
+    const text = p.comment.body.replace(mention, " ").trim();
+    const installationId = p.installation.id;
+    await this.queue.enqueue(`${repo}#${number}`, async () => {
+      const api = await this.d.getApi(installationId);
+      await api.reactToComment(repo, p.comment.id, "eyes").catch(() => undefined);
+      try {
+        if (text === "" || REVIEW_WORDS.test(text)) {
+          await this.reviewPull(installationId, repo, number, "mention", true);
+        } else {
+          await this.answer(api, repo, number, text);
+        }
+      } catch (e) {
+        this.d.log.error({ err: e, repo, number }, "échec de la réponse à la mention");
+        await api
+          .createIssueComment(repo, number, `⚠️ ${this.botName} n'a pas pu répondre : ${e instanceof Error ? e.message : "erreur inconnue"}`)
+          .catch(() => undefined);
+      }
+    });
+  }
+
+  /** Revue complète ou incrémentale d'une PR, puis publication. */
+  async reviewPull(installationId: number, repo: string, number: number, trigger: string, force: boolean): Promise<void> {
+    const api = await this.d.getApi(installationId);
+    const pr = await api.getPull(repo, number);
+    const sha = pr.head.sha;
+    const reviewId = this.d.store.begin(repo, number, sha, trigger, force);
+    if (reviewId === undefined) {
+      this.d.log.info({ repo, number, sha }, "commit déjà relu");
+      return;
+    }
+    try {
+      const since = this.d.store.lastReviewedSha(repo, number);
+      const ctx = await gatherContext(api, repo, number, { since, pr });
+      const opts = { language: this.d.env.REVIEW_LANGUAGE, instructions: this.d.env.REVIEW_INSTRUCTIONS, botName: this.botName };
+      const res = await completeWithFallback(this.d.providers(), {
+        system: systemPrompt(opts),
+        user: userPrompt(ctx, this.d.store.previousFindings(repo, number)),
+        maxTokens: 8000,
+        signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
+      });
+      for (const f of res.failures) this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
+      const out = parseReviewOutput(res.text);
+      const plan = planPublication(out, ctx.diff, {
+        mode: this.d.env.REVIEW_MODE,
+        sha,
+        model: res.model,
+        provider: res.providerId,
+        botName: this.botName,
+      });
+      await this.publish(api, repo, number, sha, plan);
+      this.d.store.addFindings(reviewId, [
+        ...plan.placed.map((f) => ({ path: f.path, line: f.line, severity: f.severity, title: f.title, placed: true })),
+        ...plan.unplaced.map((f) => ({ path: f.path, line: f.line, severity: f.severity, title: f.title, placed: false })),
+      ]);
+      this.d.store.finish(reviewId, { provider: res.providerId, model: res.model, usage: res.usage, summary: out.summary });
+      this.d.log.info({ repo, number, sha, provider: res.providerId, findings: out.findings.length }, "revue publiée");
+    } catch (e) {
+      this.d.store.fail(reviewId, e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  }
+
+  private async publish(
+    api: InstallationApi,
+    repo: string,
+    number: number,
+    sha: string,
+    plan: ReturnType<typeof planPublication>,
+  ): Promise<void> {
+    try {
+      await api.createReview(repo, number, { commitId: sha, body: plan.body, event: plan.event, comments: plan.comments });
+    } catch (e) {
+      // Une ligne refusée (422) ne doit pas perdre la revue : tout passe dans un commentaire.
+      if (!(e instanceof GitHubError) || e.status !== 422) throw e;
+      this.d.log.warn({ repo, number }, "commentaires de ligne refusés, publication en commentaire unique");
+      const inline = plan.placed.map((f) => `- \`${f.path}:${f.line}\` **${f.title}** : ${f.body}`).join("\n");
+      await api.createIssueComment(repo, number, `${plan.body}${inline ? `\n\n### Remarques sur le code\n${inline}` : ""}`);
+    }
+  }
+
+  private async answer(api: InstallationApi, repo: string, number: number, question: string): Promise<void> {
+    const ctx = await gatherContext(api, repo, number);
+    const opts = { language: this.d.env.REVIEW_LANGUAGE, instructions: this.d.env.REVIEW_INSTRUCTIONS, botName: this.botName };
+    const res = await completeWithFallback(this.d.providers(), {
+      system: questionSystemPrompt(opts),
+      user: questionPrompt(ctx, question),
+      maxTokens: 4000,
+      signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
+    });
+    await api.createIssueComment(repo, number, `${res.text.trim()}\n\n<sub>${res.providerId} · ${res.model}</sub>`);
+  }
+}

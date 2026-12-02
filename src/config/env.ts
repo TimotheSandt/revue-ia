@@ -22,6 +22,16 @@ const schema = z.object({
     .string()
     .default("claude-subscription,claude-api")
     .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
+  // Branches cibles relues ("*" = toutes), séparées par des virgules
+  TARGET_BRANCHES: z
+    .string()
+    .default("*")
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
+  REVIEW_LANGUAGE: z.string().default("français"),
+  REVIEW_INSTRUCTIONS: z.string().optional(),
+  // comment : ne bloque jamais la fusion ; request-changes : peut demander des changements
+  REVIEW_MODE: z.enum(["comment", "request-changes"]).default("comment"),
+  REVIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   // Auteurs de PR autorisés (logins GitHub, séparés par des virgules)
   ALLOWED_AUTHORS: z
     .string()
