@@ -18,7 +18,7 @@ export interface ServerDeps {
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
+  const app = Fastify({ trustProxy: true, bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
 
   // Corps brut conservé : la signature HMAC porte sur les octets exacts.
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
