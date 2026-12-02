@@ -5,7 +5,7 @@ import { AnthropicApiProvider } from "../src/providers/anthropic-api.js";
 import { ClaudeSubscriptionProvider, type QueryFn } from "../src/providers/claude-subscription.js";
 import { completeWithFallback } from "../src/providers/fallback.js";
 import { GeminiProvider } from "../src/providers/gemini.js";
-import { buildProviders } from "../src/providers/index.js";
+import { agentCredentials, buildProviders } from "../src/providers/index.js";
 import { OpenAiCompatibleProvider } from "../src/providers/openai-compatible.js";
 import type { Provider } from "../src/providers/types.js";
 
@@ -204,5 +204,14 @@ describe("buildProviders : nouveaux fournisseurs", () => {
     const env = loadEnv({ ...base, ANTHROPIC_API_KEY: "k", GEMINI_API_KEY: "g" });
     expect(buildProviders(env).map((p) => p.id)).toEqual(["claude-api"]);
     expect(buildProviders(env, {}, ["gemini", "claude-api"]).map((p) => p.id)).toEqual(["gemini", "claude-api"]);
+  });
+});
+
+describe("agentCredentials suit l'ordre du dépôt (PRV-08)", () => {
+  it("premier fournisseur Claude de l'ordre donné", () => {
+    const env = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64"), ANTHROPIC_API_KEY: "k", CLAUDE_CODE_OAUTH_TOKEN: "t" });
+    expect(agentCredentials(env)).toEqual({ oauthToken: "t" });
+    expect(agentCredentials(env, {}, ["gemini", "claude-api", "claude-subscription"])).toEqual({ apiKey: "k" });
+    expect(agentCredentials(env, {}, ["gemini"])).toBeUndefined();
   });
 });
