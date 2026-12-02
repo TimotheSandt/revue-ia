@@ -33,4 +33,5 @@
 - M3 : modèles par défaut `mistral-large-latest` et `gemini-2.5-flash` à confirmer le jour du déploiement (les noms changent) ; OpenAI et OpenRouter n'ont pas de défaut, le modèle est obligatoire.
 - M3 : qualité des revues avec des modèles autres que Claude non évaluée ; le prompt et le format JSON n'ont été mis au point qu'avec Claude. Un modèle local à contexte court tronque le prompt sans erreur (réglage `num_ctx` documenté).
 - M3 : modèles et URL des fournisseurs lus seulement dans `.env` (pas de saisie sur le site) : une URL saisie sur le site permettrait de faire appeler au serveur une adresse interne arbitraire.
+- M3 : `docs/TUNNELS.md` jamais suivie de bout en bout (ni Tailscale ni Cloudflare Tunnel ici). Points à confirmer : routage du conteneur vers une adresse Tailscale sans réglage Docker, réécriture de l'en-tête `Host` nécessaire pour Ollama derrière Cloudflare, libellés de la console Zero Trust.
 

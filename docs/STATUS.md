@@ -100,6 +100,11 @@ Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était
 |---|---|
 | PRV-08 | Migration 7 (`repo_settings.provider_order`), `RepoSettings.providerOrder` (`src/review/settings.ts`), `ReviewService` passe l'ordre effectif à `providers(order)` et `agent(order)` pour la revue et les mentions, `agentCredentials(env, keys, order)`, formulaire `parseRepoForm` (identifiants validés, doublons refusés, vide = global) et page Dépôts (identifiants listés, non configurés signalés, alerte si aucun fournisseur de l'ordre n'est utilisable). `tests/web-settings.test.ts` : formulaire, pipeline (ordre global puis propre au dépôt, mode agent, mention), page ; `tests/providers.test.ts` « agentCredentials suit l'ordre du dépôt ». |
 
+### Lot « tunnels » (branche `docs/tunnels`)
+| ID | Preuve |
+|---|---|
+| DOC-02 | `docs/TUNNELS.md` (préparation d'Ollama et vLLM, Tailscale avec pare-feu et règle d'accès, Cloudflare Tunnel protégé par jeton de service Access, repli, dépannage), liens depuis `INSTALLATION.md`. Support : `OLLAMA_EXTRA_HEADERS` et `OPENAI_COMPAT_EXTRA_HEADERS` (`src/config/env.ts` `headersJson`, JSON validé, retours à la ligne et noms d'en-tête invalides refusés) transmis par `buildProviders` ; `tests/env.test.ts`, `tests/providers.test.ts` « en-têtes supplémentaires ». **Partiel** : procédures jamais suivies sur un vrai tunnel. |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (1ef6bf8, après #16), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 137 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
