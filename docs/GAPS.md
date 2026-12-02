@@ -25,7 +25,7 @@
 - M2 : limitation de débit et défis WebAuthn en mémoire : remis à zéro au redémarrage, valables pour une seule instance.
 - M2 : mode de revue « agent » testé avec un faux SDK seulement. À vérifier au premier essai réel : que `tools: []` retire bien tous les outils intégrés quand un serveur MCP est fourni, que l'agent appelle les outils `mcp__repo__*`, et le coût et la durée sur une vraie PR. Il ne lit pas de clone : chaque fichier lu est un appel à l'API GitHub (budget de 600 000 caractères par revue).
 - M2 : les essais de fournisseurs en échec avant un repli réussi ne sont pas comptés dans les coûts (seul le fournisseur qui a répondu l'est). De même, une réponse de l'agent rejetée (JSON non conforme, repli sur le mode simple) n'est pas comptée.
-- M2 : vérification depuis un clone propre faite sous Node 22.23 (`npm ci`, typecheck, lint, 131 tests, build) ; Node 24 n'est vérifié que par la CI.
+- M2 : vérification depuis un clone propre faite sous Node 22.23 (`npm ci`, typecheck, lint, 137 tests, sur 1ef6bf8, build) ; Node 24 n'est vérifié que par la CI.
 - M2 : la page Dépôts interroge GitHub à chaque affichage (pas de cache) ; acceptable pour quelques installations.
 - M2 : htmx prévu par ARCHITECTURE.md non utilisé à ce stade (formulaires HTML classiques suffisent) ; à introduire seulement si une page en a besoin.
 - Prix et nom de gamme Hetzner à vérifier le jour de la location.
