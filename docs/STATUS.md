@@ -59,7 +59,7 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | ID | Preuve |
 |---|---|
 | WEB-05 | `src/review/settings.ts` `RepoSettingsStore` (migration 4, surcharge par dépôt, champ vide = valeur de `.env`), `src/web/repos.ts` `registerRepoPages` (liste des dépôts installés via `GitHubClient.listInstallationRepos`, formulaire validé `parseRepoForm`), `ReviewService` lit `settings(repo)` (dépôt activé, auteurs, branches, langue, consignes). `tests/web-settings.test.ts` : formulaire, réglages effectifs, pipeline (auteur et branche propres au dépôt, langue et consignes dans le prompt, dépôt désactivé ignoré y compris les mentions), pages (liste, enregistrement, réinitialisation, contenu échappé, nom invalide → 404) ; `tests/github-app.test.ts` (pagination des installations). |
-| WEB-06 | **Partiel** : mode de publication par dépôt (commentaires seulement / peut demander des changements) prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Le mode de revue « agent » n'est pas encore fait (voir GAPS.md). |
+| WEB-06 | Mode de publication par dépôt prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Mode de revue : voir le lot « mode agent » ci-dessous. |
 | WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
 
 ### Lot « historique et coûts » (branche `feat/web-historique`)
@@ -68,8 +68,13 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-07 | `src/review/store.ts` `ReviewStore.list`/`get`/`repos`, `src/web/history.ts` `registerHistoryPages` (`/app` tableau de bord, `/app/reviews` filtré par dépôt et statut, paginé par 50, `/app/reviews/:id` avec remarques triées par gravité). `tests/web-history.test.ts` : liste, filtres, pagination, détail, contenu échappé, 404. |
 | WEB-08 | `ReviewStore.usage` (par fournisseur, dépôt, mois ; coût connu et appels sans coût), page `/app/usage` (7, 30, 90 jours, tout). Les réponses aux mentions sont désormais tracées (migration 5, colonne `kind`) sans compter comme revue pour l'incrémental. Tests : agrégats, période, mention tracée et `lastReviewedSha` inchangé. |
 
+### Lot « mode agent » (branche `feat/revue-agent`)
+| ID | Preuve |
+|---|---|
+| WEB-06 | `src/review/agent.ts` `AgentReviewer` (Claude Agent SDK, `tools: []`, serveur MCP en mémoire « repo » à trois outils, `allowedTools` limité à ces outils, `canUseTool` refuse tout le reste, environnement réduit à `PATH`, `HOME` et l'identifiant Claude), `src/review/repo-reader.ts` `RepoReader` (lecture de l'arbre du commit par l'API GitHub, chemins `..` refusés, budget de lecture), réglage `review_strategy` par dépôt (migration 6) et `REVIEW_STRATEGY` global, repli sur le mode simple si l'agent est indisponible ou échoue. `tests/review-agent.test.ts` : confinement (`../`, `/proc/self/environ`), plages et binaire, recherche, budget, options du SDK et refus de `Bash`/`Read`/`Write`/`WebFetch`, clé API à défaut de jeton, défaut simple, agent tracé à son nom, replis. **Partiel côté réel** : jamais lancé avec un vrai identifiant Claude (voir GAPS.md). |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (106 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (115 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités

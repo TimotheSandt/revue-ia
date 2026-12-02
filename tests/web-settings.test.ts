@@ -16,7 +16,7 @@ const baseEnv = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey
 describe("formulaire de dépôt", () => {
   it("champ vide = valeur globale, listes normalisées", () => {
     const r = parseRepoForm({ enabled: "on", allowed_authors: "Bob, carol  dave", target_branches: "main dev", language: "", instructions: " ", publish_mode: "" });
-    expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null });
+    expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null, reviewStrategy: null });
     expect(parseRepoForm({}).overrides).toMatchObject({ enabled: false, allowedAuthors: null, targetBranches: null });
   });
 
@@ -24,6 +24,7 @@ describe("formulaire de dépôt", () => {
     expect(parseRepoForm({ allowed_authors: "<script>" }).errors).toHaveLength(1);
     expect(parseRepoForm({ target_branches: "a..b~1" }).errors).toHaveLength(1);
     expect(parseRepoForm({ publish_mode: "approve" }).errors).toHaveLength(1);
+    expect(parseRepoForm({ review_strategy: "shell" }).errors).toHaveLength(1);
     expect(parseRepoForm({ instructions: "x".repeat(4001) }).errors).toHaveLength(1);
   });
 });
@@ -32,8 +33,8 @@ describe("réglages effectifs", () => {
   it("surcharges par dépôt, sinon environnement, insensible à la casse", () => {
     const s = new RepoSettingsStore(openDb(":memory:"), baseEnv);
     expect(s.effective("o/r").allowedAuthors).toEqual(["alice"]);
-    s.save("O/R", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: "English", instructions: null, publishMode: "request-changes" });
-    expect(s.effective("o/r")).toMatchObject({ allowedAuthors: ["bob"], targetBranches: ["*"], language: "English", publishMode: "request-changes" });
+    s.save("O/R", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: "English", instructions: null, publishMode: "request-changes", reviewStrategy: null });
+    expect(s.effective("o/r")).toMatchObject({ allowedAuthors: ["bob"], targetBranches: ["*"], language: "English", publishMode: "request-changes", reviewStrategy: "simple" });
     s.reset("o/R");
     expect(s.effective("o/r").language).toBe("français");
   });
@@ -66,7 +67,7 @@ describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
     const t = service();
     await t.svc.handle("pull_request", "d1", t.ev(1));
     expect(t.api.createReview).not.toHaveBeenCalled(); // bob non autorisé globalement
-    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: ["dev"], language: "English", instructions: "Focus on SQL.", publishMode: "request-changes" });
+    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: ["dev"], language: "English", instructions: "Focus on SQL.", publishMode: "request-changes", reviewStrategy: null });
     await t.svc.handle("pull_request", "d2", t.ev(2));
     expect(t.api.createReview).not.toHaveBeenCalled(); // branche main non relue
     await t.svc.handle("pull_request", "d3", t.ev(3, "bob", "dev"));
@@ -79,7 +80,7 @@ describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
 
   it("un dépôt désactivé n'est jamais relu, mentions comprises", async () => {
     const t = service();
-    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
+    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null, reviewStrategy: null });
     await t.svc.handle("pull_request", "d1", t.ev(1));
     await t.svc.handle("issue_comment", "d2", {
       action: "created", installation: { id: 1 }, repository: { full_name: "o/r" },
