@@ -22,5 +22,7 @@ describe("loadEnv", () => {
   });
   it("refuse une URL de fournisseur local invalide", () => {
     expect(() => loadEnv({ ...base, OLLAMA_BASE_URL: "pas une url" })).toThrow(/OLLAMA_BASE_URL/);
+    expect(() => loadEnv({ ...base, OLLAMA_BASE_URL: "ftp://h/v1" })).toThrow(/OLLAMA_BASE_URL.*http ou https/);
+    expect(() => loadEnv({ ...base, OPENAI_COMPAT_BASE_URL: "http://u:motdepasse@vllm/v1" })).toThrow(/OPENAI_COMPAT_BASE_URL.*pas d'identifiant/);
   });
 });
