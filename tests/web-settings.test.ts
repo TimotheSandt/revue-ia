@@ -177,4 +177,21 @@ describe("clés des fournisseurs (WEB-09)", () => {
     expect((await b.get("/app/providers")).body).toContain("remplace CLAUDE_CODE_OAUTH_TOKEN");
     expect(providerKeysFrom(secrets).claudeOauthToken).toBe("site-token-12345");
   });
+
+  it("liste les nouveaux fournisseurs avec leur modèle, sans réafficher l'URL (PRV-04..07)", async () => {
+    const { app, clock, secrets, env } = makeApp({ PROVIDER_ORDER: "gemini,openai", OPENAI_COMPAT_BASE_URL: "http://user:motdepasse@vllm:8000/v1" });
+    const b = new Browser(app);
+    await enroll(b, clock);
+    const page = await b.get("/app/providers");
+    for (const label of ["Mistral", "Google Gemini", "OpenAI", "OpenRouter", "Ollama", "vLLM"]) expect(page.body).toContain(label);
+    expect(page.body).toContain("gemini-2.5-flash");
+    expect(page.body).toContain("absent, renseigner <code>OPENAI_MODEL</code>");
+    expect(page.body).toContain("absent, renseigner <code>OPENAI_COMPAT_MODEL</code>");
+    expect(page.body).not.toContain("motdepasse");
+    await b.post("/app/providers/gemini", { _csrf: csrfOf(page.body), key: "AIza-gemini-key-123" });
+    expect(providerKeysFrom(secrets)).toEqual({ geminiApiKey: "AIza-gemini-key-123" });
+    // OpenAI reste inactif tant que OPENAI_MODEL manque.
+    await b.post("/app/providers/openai", { _csrf: csrfOf(page.body), key: "sk-openai-key-123" });
+    expect(buildProviders(env, providerKeysFrom(secrets)).map((p) => p.id)).toEqual(["gemini"]);
+  });
 });
