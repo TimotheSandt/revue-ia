@@ -27,8 +27,20 @@ Dernière mise à jour : 2026-12-02.
 | PRV-02 | `src/providers/anthropic-api.ts` ; test : en-têtes, corps, coût calculé, coût null sans tarifs, erreur HTTP typée |
 | PRV-03 | `src/providers/claude-subscription.ts` (Agent SDK, `tools: []`, `maxTurns: 1`, env minimal) ; test avec faux `query` : jeton transmis, aucun secret du serveur dans l'env, échecs gérés |
 
+### Lot « pipeline de revue » (branche `feat/pipeline-revue`)
+Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
+| ID | Preuve |
+|---|---|
+| REV-01 | `src/review/service.ts` `onPullRequest` (auteur autorisé, brouillon, bot, branche cible) ; `tests/review-service.test.ts` cas paramétrés |
+| REV-02 | `src/review/context.ts` `gatherContext` (diff, fichiers complets bornés, CLAUDE.md/AGENTS.md/CONTRIBUTING.md/README.md lus sur la branche de base, arborescence) ; test « relit une PR… » vérifie la présence des consignes et du diff numéroté |
+| REV-03 | `src/review/schema.ts` `parseReviewOutput` (JSON brut, bloc de code, texte autour, défauts, rejets) ; `tests/review-units.test.ts` |
+| REV-04 | `src/review/publish.ts` `planPublication` (lignes validées contre le diff, suggestions sur lignes ajoutées, plafond 30, doublons) et `service.ts` `publish` (repli 422 en commentaire unique) ; tests correspondants |
+| REV-05 | `service.ts` `reviewPull` + `store.lastReviewedSha`/`previousFindings` ; test : `compareDiff(sha-1, sha-2)` appelé et constats précédents rappelés dans le prompt ; même commit jamais relu deux fois, livraisons rejouées ignorées |
+| REV-06 | `service.ts` `onComment` : `@slug` seul = revue forcée, texte = réponse ; ignore non-autorisés, bots, e-mails, issues sans PR ; échec signalé dans la PR ; réaction 👀 |
+| (support) | `src/review/queue.ts` (une PR à la fois, 2 revues en parallèle max), `src/review/store.ts` + migration 2 (reviews, findings, deliveries : base de WEB-07/08) |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (28 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (58 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités

@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import { annotateDiff, commentableLines, parseDiff } from "../src/review/diff.js";
+import { KeyedQueue } from "../src/review/queue.js";
+import { planPublication, MAX_INLINE } from "../src/review/publish.js";
+import { parseReviewOutput } from "../src/review/schema.js";
+import { openDb } from "../src/db/index.js";
+import { ReviewStore } from "../src/review/store.js";
+import { DIFF } from "./fixtures.js";
+
+
+describe("parseDiff", () => {
+  const files = parseDiff(DIFF);
+  it("détecte fichiers, statuts et binaires", () => {
+    expect(files.map((f) => [f.path, f.status, f.binary])).toEqual([
+      ["src/a.ts", "modified", false],
+      ["img.png", "added", true],
+      ["old.ts", "deleted", false],
+      ["new.ts", "added", false],
+    ]);
+  });
+  it("numérote les lignes du nouveau fichier", () => {
+    const a = files[0]!;
+    expect(a.lines.map((l) => [l.kind, l.newLine])).toEqual([["ctx", 1], ["del", undefined], ["add", 2], ["add", 3], ["ctx", 4]]);
+    expect([...commentableLines(a)]).toEqual([1, 2, 3, 4]);
+    expect([...commentableLines(files[3]!)]).toEqual([1, 2]);
+  });
+  it("annote avec numéros et omet les binaires ou trop gros", () => {
+    const { text, omitted } = annotateDiff(files, 100_000);
+    expect(text).toContain("=== src/a.ts (modified) ===");
+    expect(text).toContain("    2 +const a = 2;");
+    expect(text).toContain("      -const a = 1;");
+    expect(omitted).toEqual(["img.png (binaire)"]);
+    expect(annotateDiff(files, 10).omitted).toContain("src/a.ts (trop volumineux)");
+  });
+});
+
+describe("parseReviewOutput", () => {
+  const ok = { summary: "ok", verdict: "comment", findings: [{ path: "a", line: 2, severity: "major", title: "t", body: "b" }] };
+  it("accepte du JSON brut, en bloc de code ou entouré de texte", () => {
+    expect(parseReviewOutput(JSON.stringify(ok)).findings).toHaveLength(1);
+    expect(parseReviewOutput("```json\n" + JSON.stringify(ok) + "\n```").summary).toBe("ok");
+    expect(parseReviewOutput("Voici :\n" + JSON.stringify(ok) + "\nFin").summary).toBe("ok");
+  });
+  it("applique les défauts et rejette l'invalide", () => {
+    expect(parseReviewOutput('{"summary":"s"}')).toEqual({ summary: "s", verdict: "comment", findings: [] });
+    expect(() => parseReviewOutput("pas de json")).toThrow(/sans JSON/);
+    expect(() => parseReviewOutput("{oups}")).toThrow(/illisible/);
+    expect(() => parseReviewOutput('{"findings":[]}')).toThrow(/non conforme/);
+  });
+});
+
+describe("planPublication", () => {
+  const files = parseDiff(DIFF);
+  const base = { sha: "abcdef1234", model: "m", provider: "p", botName: "Revuo" };
+  const f = (path: string, line: number, severity = "minor") => ({ path, line, severity: severity as "minor", title: `t${line}`, body: "b" });
+
+  it("sépare lignes valides et invalides, ajoute les suggestions sur lignes ajoutées seulement", () => {
+    const out = {
+      summary: "S", verdict: "comment" as const,
+      findings: [{ ...f("src/a.ts", 2), suggestion: "const a = 22;" }, { ...f("src/a.ts", 1), suggestion: "x" }, f("src/a.ts", 99), f("inconnu.ts", 1)],
+    };
+    const plan = planPublication(out, files, { ...base, mode: "comment" });
+    expect(plan.comments.map((c) => c.line)).toEqual([2, 1]);
+    expect(plan.comments[0]!.body).toContain("```suggestion\nconst a = 22;\n```");
+    expect(plan.comments[1]!.body).not.toContain("suggestion");
+    expect(plan.unplaced).toHaveLength(2);
+    expect(plan.body).toContain("### Autres remarques");
+    expect(plan.body).toContain("`abcdef1`");
+    expect(plan.event).toBe("COMMENT");
+  });
+
+  it("ne demande des changements qu'en mode request-changes et problème grave", () => {
+    const out = { summary: "S", verdict: "request_changes" as const, findings: [f("src/a.ts", 2, "critical")] };
+    expect(planPublication(out, files, { ...base, mode: "comment" }).event).toBe("COMMENT");
+    expect(planPublication(out, files, { ...base, mode: "request-changes" }).event).toBe("REQUEST_CHANGES");
+    expect(planPublication({ ...out, verdict: "comment", findings: [f("src/a.ts", 2)] }, files, { ...base, mode: "request-changes" }).event).toBe("COMMENT");
+  });
+
+  it("plafonne les commentaires de ligne et supprime les doublons", () => {
+    const many = Array.from({ length: MAX_INLINE + 5 }, (_, i) => f("new.ts", (i % 2) + 1, "nit")).map((x, i) => ({ ...x, title: `t${i}` }));
+    const plan = planPublication({ summary: "S", verdict: "comment", findings: [...many, many[0]!] }, files, { ...base, mode: "comment" });
+    expect(plan.comments).toHaveLength(MAX_INLINE);
+    expect(plan.unplaced).toHaveLength(5);
+  });
+});
+
+describe("KeyedQueue", () => {
+  it("sérialise une même clé et limite la concurrence globale", async () => {
+    const q = new KeyedQueue(2);
+    const log: string[] = [];
+    let active = 0;
+    let peak = 0;
+    const job = (name: string, ms: number) => async () => {
+      active++; peak = Math.max(peak, active);
+      log.push(`start ${name}`);
+      await new Promise((r) => setTimeout(r, ms));
+      log.push(`end ${name}`);
+      active--;
+    };
+    await Promise.all([q.enqueue("k1", job("a", 20)), q.enqueue("k1", job("b", 5)), q.enqueue("k2", job("c", 5)), q.enqueue("k3", job("d", 5)), q.enqueue("k4", job("e", 5))]);
+    expect(log.indexOf("end a")).toBeLessThan(log.indexOf("start b"));
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(log.filter((l) => l.startsWith("end"))).toHaveLength(5);
+  });
+  it("continue après une erreur", async () => {
+    const q = new KeyedQueue(1);
+    await expect(q.enqueue("k", async () => { throw new Error("x"); })).rejects.toThrow("x");
+    await expect(q.enqueue("k", async () => 7)).resolves.toBe(7);
+  });
+});
+
+describe("ReviewStore", () => {
+  it("dédoublonne livraisons et commits, suit le dernier commit relu", () => {
+    const s = new ReviewStore(openDb(":memory:"));
+    expect(s.claimDelivery("d1")).toBe(true);
+    expect(s.claimDelivery("d1")).toBe(false);
+    const id = s.begin("o/r", 1, "sha1", "t", false)!;
+    expect(s.begin("o/r", 1, "sha1", "t", false)).toBeUndefined(); // en cours
+    expect(s.begin("o/r", 1, "sha1", "t", true)).toBeDefined(); // forcé
+    expect(s.lastReviewedSha("o/r", 1)).toBeUndefined();
+    s.addFindings(id, [{ path: "a", line: 1, severity: "minor", title: "t", placed: true }]);
+    s.finish(id, { provider: "p", model: "m", usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.5 }, summary: "s" });
+    expect(s.lastReviewedSha("o/r", 1)).toBe("sha1");
+    expect(s.previousFindings("o/r", 1)).toEqual([{ path: "a", line: 1, severity: "minor", title: "t", placed: true }]);
+    const failed = s.begin("o/r", 2, "shaX", "t", false)!;
+    s.fail(failed, "boom");
+    expect(s.begin("o/r", 2, "shaX", "t", false)).toBeDefined(); // un échec peut être retenté
+  });
+});
