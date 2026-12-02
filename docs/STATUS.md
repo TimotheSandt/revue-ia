@@ -105,6 +105,13 @@ Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était
 |---|---|
 | DOC-02 | `docs/TUNNELS.md` (préparation d'Ollama et vLLM, Tailscale avec pare-feu et règle d'accès, Cloudflare Tunnel protégé par jeton de service Access, repli, dépannage), liens depuis `INSTALLATION.md`. Support : `OLLAMA_EXTRA_HEADERS` et `OPENAI_COMPAT_EXTRA_HEADERS` (`src/config/env.ts` `headersJson`, JSON validé, retours à la ligne et noms d'en-tête invalides refusés) transmis par `buildProviders` ; `tests/env.test.ts`, `tests/providers.test.ts` « en-têtes supplémentaires ». **Partiel** : procédures jamais suivies sur un vrai tunnel. |
 
+## M4 : comptes par utilisateur
+
+### Lot « comptes et inscription » (branche `feat/comptes`)
+| ID | Preuve |
+|---|---|
+| USR-01 | Migration 8 (`users`), `src/accounts/users.ts` `UserStore` (`onLogin` selon `SIGNUP_MODE`, identifiant GitHub numérique prioritaire sur le login, `effective` : rôle et accès de `.env` prioritaires, compte retiré de `.env` inactif jusqu'à réactivation, `decide`), `src/config/env.ts` `ADMIN_LOGINS` et `SIGNUP_MODE`, `src/web/index.ts` (callback : refus, page « Compte en attente » sans session, session ; `sessionOf` ferme les sessions d'un compte suspendu ; `requireAdmin`), `src/web/admin.ts` `registerAdminPages` (page Comptes : valider, refuser, suspendre, réactiver, rôle ; aucune action sur soi-même ni sur un compte de `.env`). `tests/accounts.test.ts` : 8 cas `UserStore` (trois modes, suspension, rôles de `.env`, changement de login, login repris, retrait de `.env`) et 4 cas sur le site (attente puis validation et connexion, membre refusé sur Comptes, suspension qui ferme la session et CSRF, texte de la page de connexion). |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (1ef6bf8, après #16), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 137 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
