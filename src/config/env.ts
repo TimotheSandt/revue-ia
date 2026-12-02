@@ -54,6 +54,11 @@ const schema = z.object({
 
 export type Env = z.infer<typeof schema>;
 
+/** Durée d'une session du site en secondes entières (Max-Age d'un cookie), au moins 1. */
+export function sessionTtlSeconds(env: Pick<Env, "SESSION_TTL_HOURS">): number {
+  return Math.max(1, Math.round(env.SESSION_TTL_HOURS * 3600));
+}
+
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const parsed = schema.safeParse(source);
   if (!parsed.success) {

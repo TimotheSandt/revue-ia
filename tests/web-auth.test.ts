@@ -135,9 +135,43 @@ describe("sessions, CSRF, limitation de débit, en-têtes (WEB-02)", () => {
     expect((await b.get("/auth/github", { "x-forwarded-for": "10.0.0.1, 198.51.100.2" })).statusCode).toBe(302);
   });
 
+  it("un départ accepté n'est pas bloqué à son retour (budgets distincts)", async () => {
+    const { app } = makeApp();
+    const b = new Browser(app);
+    for (let i = 0; i < 19; i++) await b.get("/auth/github");
+    const r = await oauthLogin(b); // 20e départ, puis retour
+    expect(r.headers.location).toBe("/login/2fa");
+  });
+
+  it("GitHub injoignable : page d'échec avec lien pour recommencer", async () => {
+    const { app } = makeApp();
+    const r = await oauthLogin(new Browser(app), "network-down");
+    expect(r.statusCode).toBe(502);
+    expect(r.body).toContain("injoignable");
+    expect(r.body).toContain('href="/login"');
+  });
+
+  it("durée de session fractionnaire : cookie à Max-Age entier", async () => {
+    const { app } = makeApp({ SESSION_TTL_HOURS: "0.03125" });
+    const b = new Browser(app);
+    const r = await oauthLogin(b);
+    expect(r.headers.location).toBe("/login/2fa");
+    expect(String(r.headers["set-cookie"])).toMatch(/revuo_sid=[^;]+;.*Max-Age=113/);
+    expect((await b.get("/login/2fa/setup")).statusCode).toBe(200); // le cookie est bien reçu : inscription du second facteur
+  });
+
   it("indique quand aucun compte n'est autorisé", async () => {
     const { app } = makeApp({ WEB_ALLOWED_LOGINS: "" });
     expect((await new Browser(app).get("/login")).body).toContain("WEB_ALLOWED_LOGINS");
+  });
+});
+
+describe("journaux", () => {
+  it("n'enregistrent jamais la chaîne de requête (code et état OAuth)", async () => {
+    const { logRequest } = await import("../src/server.js");
+    expect(logRequest({ method: "GET", url: "/auth/github/callback?code=secret&state=abc", id: "r1", ip: "1.2.3.4" })).toEqual({
+      method: "GET", url: "/auth/github/callback", id: "r1", remoteAddress: "1.2.3.4",
+    });
   });
 });
 
@@ -145,8 +179,10 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
   it("première connexion : inscription TOTP obligatoire, codes de secours affichés, accès ouvert", async () => {
     const { app, clock, db } = makeApp();
     const b = new Browser(app);
+    await oauthLogin(b);
     const before = b.cookies.get("revuo_sid");
-    const { codes, response } = await enroll(b, clock);
+    expect(before).toBeDefined(); // session primaire, avant le second facteur
+    const { codes, response } = await enroll(b, clock, { login: false });
     expect(response.statusCode).toBe(200);
     expect(codes).toHaveLength(10);
     expect(new Set(codes).size).toBe(10);

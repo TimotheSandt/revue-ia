@@ -27,11 +27,18 @@ export interface ServerDeps {
   listRepos?: WebDeps["listRepos"];
 }
 
+/** Requête journalisée sans sa chaîne de requête : le code et l'état OAuth du callback n'entrent jamais dans les logs. */
+export function logRequest(req: { method: string; url: string; id?: unknown; ip?: string }) {
+  return { method: req.method, url: req.url.split("?")[0], id: req.id, remoteAddress: req.ip };
+}
+
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const app = Fastify({
     // Seuls les sauts ajoutés par nos proxys comptent : une valeur X-Forwarded-For forgée par le client est ignorée.
     trustProxy: deps.env.TRUST_PROXY || false,
-    bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
+    bodyLimit: 10 * 1024 * 1024,
+    logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"], serializers: { req: logRequest } },
+  });
 
   // Corps brut conservé : la signature HMAC porte sur les octets exacts.
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {

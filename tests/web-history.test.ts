@@ -92,6 +92,11 @@ describe("pages Historique et Coûts (WEB-07, WEB-08)", () => {
     expect(all.body).toContain("9.55 $");
     const week = await b.get("/app/usage?period=7");
     expect(week.body).not.toContain("claude-subscription");
+    for (const p of ["toString", "__proto__", "inconnu"]) {
+      const r = await b.get(`/app/usage?period=${p}`);
+      expect(r.statusCode).toBe(200); // repli sur 30 jours
+      expect(r.body).toContain("<strong>30 jours</strong>");
+    }
   });
 
   it("exige la connexion complète", async () => {
@@ -130,5 +135,20 @@ describe("les réponses aux mentions sont tracées sans gêner l'incrémental", 
     // Le commit s2 n'est pas considéré comme relu : la revue suivante le traite.
     await svc.handle("pull_request", "d3", { ...ev, action: "synchronize", pull_request: { ...ev.pull_request, head: { sha: "s2" } } });
     expect(api.createReview).toHaveBeenCalledTimes(2);
+  });
+
+  it("garde les jetons et le coût quand la publication GitHub échoue", async () => {
+    const env = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey, ALLOWED_AUTHORS: "alice" });
+    const store = new ReviewStore(openDb(":memory:"));
+    const api = {
+      getPull: vi.fn(async () => ({ number: 1, title: "T", body: "", draft: false, state: "open", user: { login: "alice", type: "User" }, base: { ref: "main" }, head: { sha: "s1", ref: "f" } })),
+      getDiff: vi.fn(async () => DIFF), compareDiff: vi.fn(async () => DIFF), getFile: vi.fn(async () => undefined), listTree: vi.fn(async () => []),
+      createReview: vi.fn(async () => { throw new Error("GitHub 500"); }), createIssueComment: vi.fn(async () => ({ id: 2 })), reactToComment: vi.fn(async () => undefined),
+    };
+    const complete = vi.fn(async () => ({ text: JSON.stringify({ summary: "S", verdict: "comment", findings: [] }), model: "m", usage: { inputTokens: 7, outputTokens: 2, costUsd: 0.05 } }));
+    const svc = new ReviewService({ env, store, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, providers: () => [{ id: "p", complete }], getApi: async () => api as unknown as InstallationApi, botSlug: () => "revuo" });
+    await expect(svc.reviewPull(1, "o/r", 1, "pull_request:opened", false)).rejects.toThrow("GitHub 500");
+    expect(store.list({ limit: 1, offset: 0 }).rows[0]).toMatchObject({ status: "failed", provider: "p", inputTokens: 7, costUsd: 0.05 });
+    expect(store.usage("provider")[0]).toMatchObject({ key: "p", failed: 1, cost: 0.05 });
   });
 });
