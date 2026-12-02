@@ -127,6 +127,13 @@ Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était
 |---|---|
 | USR-04 | Migration 10 (`key_shares`, `users.max_calls`/`max_cost_usd`, `reviews.key_owner_id`/`share_id`), `src/accounts/shares.ts` `ShareStore` (partage vers un compte actif choisi, mise à jour des limites, retrait par celui qui partage ou celui qui reçoit, consommation du mois civil UTC pour soi et par partage) et `withinLimits`, `Credentials.setsFor` (ses identifiants tant que sa limite n'est pas atteinte, puis les partages reçus du plus ancien au plus récent dans leur limite, partage d'un compte suspendu ignoré ; un administrateur partage les identifiants de l'instance), `Provider.billing` et `FallbackResult.billing` enregistrés par `ReviewStore.recordUsage`, page `src/web/sharing.ts` `registerSharingPages` (limites personnelles, partages consentis et reçus, renoncer). `tests/sharing.test.ts` : 6 cas (mois et seuils, règles de partage, ordre et limites avec appels du mois précédent et sans coût, partage de l'instance et auteur suspendu, attribution de l'appel dans le pipeline, formulaire de limites) et 1 parcours sur le site (CSRF, login inconnu, limites invalides, partage, vue du compte qui reçoit, renonciation, limites personnelles). |
 
+### Lot « auteurs autorisés sur le site » (branche `feat/auteurs-app`)
+| ID | Preuve |
+|---|---|
+| USR-05 | Migration 11 (`users.allowed_authors`), `src/accounts/authors.ts` `AuthorStore` (`defaultFor` : liste du compte, sinon son login ; instance et administrateurs : `ALLOWED_AUTHORS` s'il est renseigné), `RepoSettingsStore.effective(repo, defaults)`, `src/index.ts` (réglages lus avec les auteurs du propriétaire), `ReviewService` enregistre une installation inconnue avant de lire les réglages, page Dépôts (formulaire « Auteurs autorisés de vos dépôts », `POST /app/repos/authors`, indication reprise sur chaque dépôt). `tests/authors.test.ts` : valeurs par défaut, pipeline (auteurs du propriétaire, `ALLOWED_AUTHORS` sans effet sur les dépôts d'un membre, surcharge du dépôt), page (CSRF, logins invalides, doublons, retour à la valeur par défaut). |
+
+Doc du jalon : `docs/INSTALLATION.md` « Plusieurs comptes » (inscription, installation de l'app, identifiants, auteurs, partages, mise à jour d'une installation antérieure), dépannage et sécurité ; `docs/ARCHITECTURE.md` « Comptes ».
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (1ef6bf8, après #16), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 137 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).

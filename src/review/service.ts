@@ -135,6 +135,7 @@ export class ReviewService {
     const pr = p.pull_request;
     const repo = p.repository.full_name;
     const skip = (reason: string) => this.d.log.info({ repo, pr: pr.number, reason }, "PR ignorée");
+    this.ownerOf(p.installation.id, repo); // installation inconnue : enregistrée avant de lire les réglages du propriétaire
     const s = this.settings(repo);
     if (!s.enabled) return skip("dépôt désactivé");
     if (pr.draft) return skip("brouillon");
@@ -155,6 +156,7 @@ export class ReviewService {
     const mention = new RegExp(`(^|[^\\w@])@${slug.replace(/[^\w-]/g, "")}(\\[bot\\])?\\b`, "i");
     if (!mention.test(p.comment.body)) return;
     const repo = p.repository.full_name;
+    this.ownerOf(p.installation.id, repo);
     const s = this.settings(repo);
     if (!s.enabled) return;
     if (!this.isAllowed(p.comment.user.login, s)) {

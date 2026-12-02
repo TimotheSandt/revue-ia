@@ -129,6 +129,8 @@ const MIGRATIONS: string[] = [
    ALTER TABLE reviews ADD COLUMN key_owner_id INTEGER;
    ALTER TABLE reviews ADD COLUMN share_id INTEGER;
    CREATE INDEX idx_reviews_share ON reviews(share_id)`,
+  // USR-05 : auteurs autorisés par défaut pour les dépôts du compte (tableau JSON de logins), NULL = valeur par défaut.
+  `ALTER TABLE users ADD COLUMN allowed_authors TEXT`,
 ];
 
 export function openDb(path: string): DatabaseSync {

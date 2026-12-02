@@ -8,6 +8,7 @@ import { ReviewService } from "./review/service.js";
 import { AgentReviewer } from "./review/agent.js";
 import { RepoSettingsStore } from "./review/settings.js";
 import { OwnershipStore } from "./accounts/ownership.js";
+import { AuthorStore } from "./accounts/authors.js";
 import { ReviewStore } from "./review/store.js";
 import { buildServer } from "./server.js";
 
@@ -27,6 +28,8 @@ const getClient = (): GitHubClient => {
 
 const repoSettings = new RepoSettingsStore(db, env);
 const credentials = new Credentials(db, env, secrets);
+const ownership = new OwnershipStore(db);
+const authors = new AuthorStore(db, env);
 const holder: { service?: ReviewService } = {};
 const app = buildServer({
   env,
@@ -40,7 +43,7 @@ holder.service = new ReviewService({
   env,
   store: new ReviewStore(db),
   providers: (order, ownerId) => credentials.providers(ownerId, order),
-  settings: (repo) => repoSettings.effective(repo),
+  settings: (repo) => repoSettings.effective(repo, { allowedAuthors: authors.defaultFor(ownership.ownerOfRepo(repo) ?? null) }),
   agent: (order, ownerId) => {
     const found = credentials.agent(ownerId, order);
     if (!found) return undefined;
@@ -48,7 +51,7 @@ holder.service = new ReviewService({
     return Object.assign(reviewer, { billing: found.billing });
   },
   getApi: async (id) => getClient().forInstallation(id),
-  ownership: new OwnershipStore(db),
+  ownership,
   botSlug: () => secrets.get("github_app_slug"),
   log: app.log,
 });
@@ -56,7 +59,9 @@ holder.service = new ReviewService({
 if (env.WEB_ALLOWED_LOGINS.length === 0 && env.ADMIN_LOGINS.length === 0) {
   app.log.warn("ADMIN_LOGINS et WEB_ALLOWED_LOGINS sont vides : aucun administrateur ne peut valider les comptes du site");
 }
-if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : seuls les dépôts dont les auteurs sont réglés sur le site seront relus");
+if (env.ALLOWED_AUTHORS.length === 0) {
+  app.log.info("ALLOWED_AUTHORS est vide : chaque compte relit ses propres PR, auteurs réglables sur le site (page Dépôts)");
+}
 if (buildProviders(env, credentials.instanceKeys()).length === 0) {
   app.log.warn("Aucun fournisseur d'IA configuré : clé (et modèle s'il en faut) d'un fournisseur de PROVIDER_ORDER, dans .env ou page Fournisseurs du site");
 }
