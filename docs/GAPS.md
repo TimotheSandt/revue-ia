@@ -37,3 +37,5 @@
 - M4 : un dépôt est rattaché à son installation par le nom de son propriétaire GitHub (l'app n'est installée qu'une fois par compte ou organisation). Les revues antérieures au jalon 4 n'ont pas de propriétaire : seuls les administrateurs les voient.
 - M4 : un compte créé par `.env` puis retiré de `.env` garde ses installations (ses dépôts restent relus avec ses identifiants) tant qu'un administrateur ne les rattache pas ailleurs.
 - M4 : les administrateurs partagent les identifiants de l'instance (`.env` et page Fournisseurs) ; un membre n'a que les siens. Modèle par fournisseur et URL (Ollama, API compatible) restent ceux de `.env` : un membre ne peut ni choisir son modèle ni brancher son propre serveur local.
+- M4 : une limite est vérifiée avant chaque appel, pas pendant : le dernier appel du mois peut la dépasser (coût d'une revue). Le coût d'un abonnement Claude n'est pas connu : seule la limite en nombre d'appels le borne.
+- M4 : un partage porte sur tous les identifiants du compte qui partage (pas de choix par fournisseur) ; l'ordre des partages reçus est celui de leur création.
