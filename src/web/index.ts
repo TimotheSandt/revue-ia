@@ -6,6 +6,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Env, sessionTtlSeconds } from "../config/env.js";
 import type { SecretStore } from "../db/index.js";
 import { type User, UserStore } from "../accounts/users.js";
+import { OwnershipStore } from "../accounts/ownership.js";
+import type { Scope } from "../review/store.js";
 import { CSS, esc, layout } from "./html.js";
 import { RateLimiter } from "./ratelimit.js";
 import { type Session, SessionStore } from "./sessions.js";
@@ -17,7 +19,7 @@ export interface WebDeps {
   fetch?: typeof fetch;
   now?: () => number;
   /** Dépôts où l'app GitHub est installée (page Dépôts). */
-  listRepos?: () => Promise<{ fullName: string; private: boolean }[]>;
+  listRepos?: () => Promise<{ fullName: string; private: boolean; installationId?: number }[]>;
 }
 
 export interface AuthedRequest extends FastifyRequest {
@@ -43,6 +45,12 @@ export interface WebContext {
   sessions: SessionStore;
   /** Comptes du site (USR-01). */
   users: UserStore;
+  /** Rattachement des dépôts aux comptes (USR-02). */
+  ownership: OwnershipStore;
+  /** Revues visibles : celles des dépôts du compte, tout pour un administrateur. */
+  scopeOf: (req: FastifyRequest) => Scope | undefined;
+  /** Le compte connecté peut-il voir et régler ce dépôt ? */
+  canSeeRepo: (req: FastifyRequest, repo: string) => boolean;
   /** Limiteur de la connexion GitHub (par IP). */
   authLimiter: RateLimiter;
   /** Limiteur des essais de second facteur (par IP), distinct de celui de la connexion GitHub. */
@@ -66,6 +74,15 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const origin = new URL(base).origin;
   const sessions = new SessionStore(deps.db, now);
   const users = new UserStore(deps.db, deps.env);
+  const ownership = new OwnershipStore(deps.db);
+  const scopeOf = (req: FastifyRequest): Scope | undefined => {
+    const u = (req as AuthedRequest).user;
+    return u.role === "admin" ? undefined : { ownerId: u.id };
+  };
+  const canSeeRepo = (req: FastifyRequest, repo: string): boolean => {
+    const u = (req as AuthedRequest).user;
+    return u.role === "admin" || ownership.ownerOfRepo(repo) === u.id;
+  };
   const authLimiter = new RateLimiter(20, 15 * 60_000, now);
   // Budget distinct pour les retours OAuth : un départ accepté n'est jamais bloqué à son retour.
   const callbackLimiter = new RateLimiter(20, 15 * 60_000, now);
@@ -260,6 +277,9 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     deps,
     sessions,
     users,
+    ownership,
+    scopeOf,
+    canSeeRepo,
     authLimiter,
     mfaLimiter,
     requireAuth: guard(true),
