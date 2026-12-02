@@ -17,6 +17,7 @@ const NAV: [string, string][] = [
   ["/app/reviews", "Historique"],
   ["/app/usage", "Coûts"],
   ["/app/providers", "Fournisseurs"],
+  ["/app/sharing", "Partages"],
   ["/app/security", "Sécurité"],
 ];
 

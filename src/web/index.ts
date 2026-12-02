@@ -78,7 +78,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const sessions = new SessionStore(deps.db, now);
   const users = new UserStore(deps.db, deps.env);
   const ownership = new OwnershipStore(deps.db);
-  const credentials = new Credentials(deps.db, deps.env, deps.secrets);
+  const credentials = new Credentials(deps.db, deps.env, deps.secrets, now);
   const scopeOf = (req: FastifyRequest): Scope | undefined => {
     const u = (req as AuthedRequest).user;
     return u.role === "admin" ? undefined : { ownerId: u.id };
