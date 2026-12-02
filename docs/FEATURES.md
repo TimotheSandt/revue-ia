@@ -44,7 +44,7 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | PRV-06 | OpenRouter et API compatibles OpenAI | Partiel |
 | PRV-07 | Ollama / vLLM | Partiel |
 | DOC-02 | Doc tunnel Tailscale et Cloudflare Tunnel | Absent |
-| PRV-08 | Ordre de repli configurable par dépôt | Absent |
+| PRV-08 | Ordre de repli configurable par dépôt | Fait |
 
 ## M4 : dépôts externes
 | ID | Fonctionnalité | Statut |

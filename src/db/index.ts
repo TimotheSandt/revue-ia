@@ -86,6 +86,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT 'review';
    CREATE INDEX idx_reviews_started ON reviews(started_at)`,
   `ALTER TABLE repo_settings ADD COLUMN review_strategy TEXT`,
+  // PRV-08 : ordre de repli des fournisseurs propre au dépôt (tableau JSON d'identifiants), NULL = PROVIDER_ORDER.
+  `ALTER TABLE repo_settings ADD COLUMN provider_order TEXT`,
 ];
 
 export function openDb(path: string): DatabaseSync {

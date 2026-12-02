@@ -97,6 +97,11 @@ Suites de la revue CodeRabbit de la PR #19 (4 remarques, toutes corrigées) : r�
 
 Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était ignoré, il bloque désormais le démarrage avec la liste des valeurs possibles.
 
+### Lot « ordre de repli par dépôt » (branche `feat/repli-par-depot`)
+| ID | Preuve |
+|---|---|
+| PRV-08 | Suites CodeRabbit de la PR #26 : `INSTALLATION.md` précise que l'ordre du dépôt remplace `PROVIDER_ORDER` pour l'activation et que l'agent prend le premier Claude disposant d'un identifiant. Migration 7 (`repo_settings.provider_order`), `RepoSettings.providerOrder` (`src/review/settings.ts`), `ReviewService` passe l'ordre effectif à `providers(order)` et `agent(order)` pour la revue et les mentions, `agentCredentials(env, keys, order)`, formulaire `parseRepoForm` (identifiants validés, doublons refusés, vide = global) et page Dépôts (identifiants listés, non configurés signalés, alerte si aucun fournisseur de l'ordre n'est utilisable). `tests/web-settings.test.ts` : formulaire, pipeline (ordre global puis propre au dépôt, mode agent, mention), page ; `tests/providers.test.ts` « agentCredentials suit l'ordre du dépôt ». |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (1ef6bf8, après #16), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 137 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
