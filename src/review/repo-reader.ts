@@ -162,8 +162,8 @@ export class RepoReader {
         } catch (e) {
           // Un fichier hors budget est sauté : la recherche continue sur les autres.
           if (!(e instanceof ReadBudgetError)) throw e;
+          // Pas d'arrêt : les fichiers déjà en cache restent lisibles, les autres sont refusés sans téléchargement.
           skipped.push(f);
-          if (this.readChars >= READER_LIMITS.totalReadChars) break;
           continue;
         }
         if (!text) continue;

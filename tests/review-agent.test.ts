@@ -74,6 +74,17 @@ describe("RepoReader : lecture confinée au dépôt", () => {
     expect(out).toContain("non lus, budget de lecture insuffisant : package-lock.json");
   });
 
+  it("budget épuisé : la recherche lit encore les fichiers en cache, sans nouveau téléchargement", async () => {
+    const files: Record<string, string> = { "a.ts": "rien", "z.ts": "needle" + "x".repeat(READER_LIMITS.totalReadChars - 6) };
+    const api = { listTree: vi.fn(async () => Object.keys(files)), getFile: vi.fn(async (_r: string, p: string) => files[p]) };
+    const r = new RepoReader(api, "o/r", "s");
+    await r.readFile("z.ts"); // remplit exactement le budget
+    const out = await r.search("needle");
+    expect(out).toContain("z.ts:1: needle");
+    expect(out).toContain("non lus, budget de lecture insuffisant : a.ts");
+    expect(api.getFile).toHaveBeenCalledTimes(1);
+  });
+
   it("une ligne seule trop longue est tronquée et la reprise avance", async () => {
     const long = "y".repeat(READER_LIMITS.readMaxChars + 100);
     const api = { listTree: vi.fn(async () => ["min.js"]), getFile: vi.fn(async () => `${long}\n${long}`) };
