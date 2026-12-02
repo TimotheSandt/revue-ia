@@ -37,10 +37,10 @@ const app = buildServer({
 holder.service = new ReviewService({
   env,
   store: new ReviewStore(db),
-  providers: () => buildProviders(env, providerKeysFrom(secrets)),
+  providers: (order) => buildProviders(env, providerKeysFrom(secrets), order),
   settings: (repo) => repoSettings.effective(repo),
-  agent: () => {
-    const creds = agentCredentials(env, providerKeysFrom(secrets));
+  agent: (order) => {
+    const creds = agentCredentials(env, providerKeysFrom(secrets), order);
     if (!creds) return undefined;
     return new AgentReviewer({ ...creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
   },

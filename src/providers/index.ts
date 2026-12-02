@@ -49,11 +49,15 @@ const priceOf = (input: number | undefined, output: number | undefined) =>
   input !== undefined && output !== undefined ? { input, output } : undefined;
 
 /**
- * Identifiant Claude du mode agent : le premier fournisseur Claude de PROVIDER_ORDER qui a un identifiant
+ * Identifiant Claude du mode agent : le premier fournisseur Claude de l'ordre donné (PROVIDER_ORDER par défaut) qui a un identifiant
  * (clé du site, sinon variable d'environnement), comme pour le mode simple.
  */
-export function agentCredentials(env: Env, keys: ProviderKeys = {}): { oauthToken: string } | { apiKey: string } | undefined {
-  for (const id of env.PROVIDER_ORDER) {
+export function agentCredentials(
+  env: Env,
+  keys: ProviderKeys = {},
+  order: readonly string[] = env.PROVIDER_ORDER,
+): { oauthToken: string } | { apiKey: string } | undefined {
+  for (const id of order) {
     if (id === "claude-subscription") {
       const oauthToken = keys.claudeOauthToken ?? env.CLAUDE_CODE_OAUTH_TOKEN;
       if (oauthToken) return { oauthToken };
