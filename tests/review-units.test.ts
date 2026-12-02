@@ -93,6 +93,8 @@ describe("planPublication", () => {
     expect(plan.comments.map((c) => c.line)).toEqual([2, 1]);
     expect(plan.comments[0]!.body).toContain("```suggestion\nconst a = 22;\n```");
     expect(plan.comments[1]!.body).not.toContain("suggestion");
+    const fenced = planPublication({ ...out, findings: [{ ...f("src/a.ts", 2), suggestion: "x = `a` + ```b```" }] }, files, { ...base, mode: "comment" });
+    expect(fenced.comments[0]!.body).toContain("````suggestion\nx = `a` + ```b```\n````");
     expect(plan.unplaced).toHaveLength(2);
     expect(plan.body).toContain("### Autres remarques");
     expect(plan.body).toContain("`abcdef1`");
