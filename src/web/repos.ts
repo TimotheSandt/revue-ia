@@ -1,9 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { buildProviders, isProviderId, PROVIDER_IDS } from "../providers/index.js";
+import { isProviderId, PROVIDER_IDS } from "../providers/index.js";
 import { globalSettings, RepoSettingsStore, type PublishMode, type RepoOverrides, type ReviewStrategy } from "../review/settings.js";
 import { csrfField, esc } from "./html.js";
 import type { AuthedRequest, WebContext } from "./index.js";
-import { providerKeysFrom } from "./providers.js";
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -132,7 +131,7 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
     const raw = (k: string) => (form && typeof form[k] === "string" ? (form[k] as string) : undefined);
     const v = (x: string | null | undefined, k?: string) => esc((k && form ? raw(k) : x) ?? "");
     // Fournisseurs utilisables maintenant (clé, modèle et URL présents), quel que soit l'ordre.
-    const configured = buildProviders(deps.env, providerKeysFrom(deps.secrets), PROVIDER_IDS).map((p) => p.id);
+    const configured = ctx.credentials.providers(ctx.ownership.ownerOfRepo(repo) ?? null, PROVIDER_IDS).map((p) => p.id);
     const opt = (val: string, label: string, cur: string) => `<option value="${val}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
     const body =
       notice +
@@ -183,7 +182,7 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
     if (!overrides) return editPage(req, reply, repo, store.get(repo), `<p class="error">${errors.map(esc).join("<br>")}</p>`, 400, body);
     store.save(repo, overrides);
     req.log.info({ repo, login: (req as AuthedRequest).session.login }, "réglages du dépôt enregistrés");
-    const usable = buildProviders(deps.env, providerKeysFrom(deps.secrets), store.effective(repo).providerOrder);
+    const usable = ctx.credentials.providers(ctx.ownership.ownerOfRepo(repo) ?? null, store.effective(repo).providerOrder);
     const warn = usable.length
       ? ""
       : `<p class="error">Aucun fournisseur de cet ordre n'est configuré : les revues de ce dépôt échoueront.</p>`;
