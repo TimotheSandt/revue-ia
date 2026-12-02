@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p backups
+# Une seule sauvegarde à la fois (cron et lancement manuel partagent /data/backup.sqlite).
+exec 9>backups/.backup.lock
+flock -n 9 || { echo "Une autre sauvegarde est en cours." >&2; exit 1; }
 docker compose exec -T app node -e "
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
