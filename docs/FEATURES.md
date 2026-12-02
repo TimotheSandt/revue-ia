@@ -18,9 +18,9 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | REV-04 | Publication résumé + commentaires de ligne | Absent |
 | REV-05 | Revue incrémentale à chaque push | Absent |
 | REV-06 | Réponse aux mentions `@app` | Absent |
-| PRV-01 | Interface Provider commune + repli | Absent |
-| PRV-02 | Claude par clé API | Absent |
-| PRV-03 | Claude par abonnement (jeton `setup-token`, Agent SDK) | Absent |
+| PRV-01 | Interface Provider commune + repli | Fait |
+| PRV-02 | Claude par clé API | Fait |
+| PRV-03 | Claude par abonnement (jeton `setup-token`, Agent SDK) | Fait |
 | DOC-01 | Doc d'installation du VPS vide au service en ligne | Absent |
 
 ## M2 : site de configuration

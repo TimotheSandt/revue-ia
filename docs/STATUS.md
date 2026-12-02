@@ -20,8 +20,15 @@ Dernière mise à jour : 2026-12-02.
 | GH-03 | `src/github/app.ts` `createAppJwt` (RS256 vérifié par test), `GitHubClient` (cache du jeton d'installation, renouvellement), `InstallationApi` ; `tests/github-app.test.ts` |
 | LICENSE | MIT, choisie par l'utilisateur |
 
+### Lot « fournisseurs » (branche `feat/providers`)
+| ID | Preuve |
+|---|---|
+| PRV-01 | `src/providers/types.ts` `Provider`, `src/providers/fallback.ts` `completeWithFallback`, `src/providers/index.ts` `buildProviders` (ordre `PROVIDER_ORDER`) ; `tests/providers.test.ts` (repli, tous en échec, liste vide, ordre) |
+| PRV-02 | `src/providers/anthropic-api.ts` ; test : en-têtes, corps, coût calculé, coût null sans tarifs, erreur HTTP typée |
+| PRV-03 | `src/providers/claude-subscription.ts` (Agent SDK, `tools: []`, `maxTurns: 1`, env minimal) ; test avec faux `query` : jeton transmis, aucun secret du serveur dans l'env, échecs gérés |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (21 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (28 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités
