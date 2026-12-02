@@ -9,9 +9,9 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | SRV-02 | Docker Compose + Caddy HTTPS automatique | Absent |
 | SRV-03 | SQLite + migrations | Fait |
 | SEC-01 | Chiffrement des secrets au repos (AES-256-GCM) | Fait |
-| GH-01 | Manifeste de création de l'app en un clic, permissions minimales | Absent |
+| GH-01 | Manifeste de création de l'app en un clic, permissions minimales | Fait |
 | GH-02 | Réception webhooks avec vérification HMAC | Fait |
-| GH-03 | Jetons d'installation et client API | Absent |
+| GH-03 | Jetons d'installation et client API | Fait |
 | REV-01 | Filtre auteur autorisé et branche cible | Absent |
 | REV-02 | Contexte : diff, fichiers liés, structure, CLAUDE.md/README | Absent |
 | REV-03 | Sortie IA structurée validée par schéma | Absent |

@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Env } from "./config/env.js";
 import type { SecretStore } from "./db/index.js";
+import { registerSetupRoutes } from "./github/manifest.js";
 import { verifySignature } from "./github/signature.js";
 
 export interface WebhookEvent {
@@ -13,6 +14,7 @@ export interface ServerDeps {
   env: Env;
   secrets: SecretStore;
   onWebhook: (e: WebhookEvent) => void | Promise<void>;
+  fetch?: typeof fetch;
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
@@ -27,6 +29,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       done(e as Error);
     }
   });
+
+  registerSetupRoutes(app, { env: deps.env, secrets: deps.secrets, fetch: deps.fetch });
 
   app.get("/healthz", async () => ({ status: "ok" }));
 
