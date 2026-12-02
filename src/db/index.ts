@@ -112,6 +112,23 @@ const MIGRATIONS: string[] = [
    CREATE INDEX idx_installations_account ON installations(account_login);
    ALTER TABLE reviews ADD COLUMN owner_id INTEGER;
    CREATE INDEX idx_reviews_owner ON reviews(owner_id)`,
+  // USR-04 : partage d'identifiants vers un compte choisi, limites mensuelles (NULL = sans limite) pour soi et par partage ;
+  // chaque appel garde le compte dont les identifiants l'ont payé (NULL = instance) et le partage utilisé.
+  `CREATE TABLE key_shares (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     grantee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     max_calls INTEGER CHECK (max_calls IS NULL OR max_calls >= 0),
+     max_cost_usd REAL CHECK (max_cost_usd IS NULL OR max_cost_usd >= 0),
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     UNIQUE (owner_id, grantee_id),
+     CHECK (owner_id <> grantee_id)
+   );
+   ALTER TABLE users ADD COLUMN max_calls INTEGER;
+   ALTER TABLE users ADD COLUMN max_cost_usd REAL;
+   ALTER TABLE reviews ADD COLUMN key_owner_id INTEGER;
+   ALTER TABLE reviews ADD COLUMN share_id INTEGER;
+   CREATE INDEX idx_reviews_share ON reviews(share_id)`,
 ];
 
 export function openDb(path: string): DatabaseSync {
