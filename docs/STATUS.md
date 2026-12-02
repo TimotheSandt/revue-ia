@@ -81,6 +81,20 @@ Suites de la revue CodeRabbit de la PR #13 (4 remarques, toutes corrigées) : re
 
 Suites de la revue CodeRabbit de la PR #15 (jalon → dev, 14 remarques ; 13 corrigées, 1 reportée dans GAPS) : installation GitHub suspendue ou supprimée ignorée dans la liste des dépôts (test 403/502) ; identifiant du mode agent choisi selon `PROVIDER_ORDER` (`agentCredentials`, test) ; temps de téléchargement exclu du budget de recherche (test) ; l'agent n'a que 60 % du délai de revue (`AGENT_TIME_SHARE`), le mode simple garde le reste (test) ; tableau de bord et page Coûts parlent de « tentatives » et décrivent le coût estimé de l'abonnement ; cookie d'état OAuth conservé si le retour vient d'un autre onglet (test) ; cookie de session posé seulement après la transaction de promotion ; champ TOTP sans `pattern` (le serveur ignore les espaces) ; secret TOTP de première inscription propre à la session, compte sans facteur revérifié dans la transaction (test) ; script passkey : redirection vers la connexion si la session a expiré ; test du seuil MFA vérifiant chaque statut ; navigateur de test conforme à la RFC 6265 pour l'expiration des cookies.
 
+## M3 : autres fournisseurs
+
+### Lot « fournisseurs Mistral, Gemini, OpenAI et compatibles » (branche `feat/fournisseurs-openai`)
+Preuves avec un faux `fetch` uniquement : aucun appel réel (pas de clé ici). D'où « Partiel » dans FEATURES.md.
+| ID | Preuve |
+|---|---|
+| PRV-04 | `src/providers/openai-compatible.ts` `OpenAiCompatibleProvider` ; `buildProviders` id `mistral` (`https://api.mistral.ai/v1`, `MISTRAL_MODEL`). `tests/providers.test.ts` « OpenAiCompatibleProvider » : URL, `Authorization: Bearer`, messages système et utilisateur, coût calculé, erreurs typées (HTTP, vide, non JSON, injoignable), annulation conservée. |
+| PRV-05 | `src/providers/gemini.ts` `GeminiProvider` (`generateContent`, clé en en-tête `x-goog-api-key` jamais dans l'URL, parties de raisonnement exclues du texte mais comptées en sortie, blocage et réponse vide signalés). `tests/providers.test.ts` « GeminiProvider ». |
+| PRV-06 | ids `openai` (`max_completion_tokens`, `OPENAI_MODEL` obligatoire), `openrouter` (coût repris de `usage.cost` sans tarif fixé, en-tête `X-Title`), `openai-compatible` (URL libre). Tests : coût OpenRouter, activation seulement avec clé + modèle + URL. |
+| PRV-07 | ids `ollama` (`OLLAMA_BASE_URL`, clé facultative, coût 0) et `openai-compatible` pour vLLM. Test : sans clé, aucun en-tête `Authorization`. |
+| (config) | `src/providers/ids.ts` `PROVIDER_IDS` ; `PROVIDER_ORDER` refuse un identifiant inconnu au démarrage (`tests/env.test.ts`). `buildProviders(env, keys, order)` accepte un ordre explicite (base de PRV-08). Page Fournisseurs : 8 fournisseurs, modèle affiché, modèle ou URL manquants signalés, URL jamais réaffichée (`tests/web-settings.test.ts`). Doc : `docs/INSTALLATION.md` « Autres fournisseurs d'IA », `deploy/.env.example`. |
+
+Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était ignoré, il bloque désormais le démarrage avec la liste des valeurs possibles.
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (1ef6bf8, après #16), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 137 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
