@@ -7,6 +7,7 @@ import { type Env, sessionTtlSeconds } from "../config/env.js";
 import type { SecretStore } from "../db/index.js";
 import { type User, UserStore } from "../accounts/users.js";
 import { OwnershipStore } from "../accounts/ownership.js";
+import { Credentials } from "../accounts/credentials.js";
 import type { Scope } from "../review/store.js";
 import { CSS, esc, layout } from "./html.js";
 import { RateLimiter } from "./ratelimit.js";
@@ -47,6 +48,8 @@ export interface WebContext {
   users: UserStore;
   /** Rattachement des dépôts aux comptes (USR-02). */
   ownership: OwnershipStore;
+  /** Identifiants d'IA de l'instance et des comptes (USR-03). */
+  credentials: Credentials;
   /** Revues visibles : celles des dépôts du compte, tout pour un administrateur. */
   scopeOf: (req: FastifyRequest) => Scope | undefined;
   /** Le compte connecté peut-il voir et régler ce dépôt ? */
@@ -75,6 +78,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const sessions = new SessionStore(deps.db, now);
   const users = new UserStore(deps.db, deps.env);
   const ownership = new OwnershipStore(deps.db);
+  const credentials = new Credentials(deps.db, deps.env, deps.secrets);
   const scopeOf = (req: FastifyRequest): Scope | undefined => {
     const u = (req as AuthedRequest).user;
     return u.role === "admin" ? undefined : { ownerId: u.id };
@@ -278,6 +282,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     sessions,
     users,
     ownership,
+    credentials,
     scopeOf,
     canSeeRepo,
     authLimiter,
