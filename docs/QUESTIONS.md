@@ -1,6 +1,5 @@
 # Questions ouvertes
 
-1. Nom définitif du projet et de l'app GitHub (provisoire : revue-ia). L'app GitHub porte ce nom et la mention `@nom`.
-2. Licence open source (MIT recommandée, Apache-2.0 possible).
-3. Nom du dépôt GitHub et visibilité (public attendu pour un projet open source).
-4. Sous-domaine exact du service.
+Tranchées par l'utilisateur : nom Revuo (app, dépôt et sous-domaine `revuo.<domaine>`), licence MIT, fusions autorisées à l'agent jusqu'à `dev` (jamais `main`).
+
+1. Nom exact du domaine et du sous-domaine de production (à fournir au déploiement).

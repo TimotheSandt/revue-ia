@@ -51,8 +51,8 @@ docker run --rm hello-world
 
 ## 5. Récupérer le code
 ```bash
-git clone https://github.com/TimotheSandt/revue-ia.git
-cd revue-ia/deploy
+git clone https://github.com/TimotheSandt/revuo.git
+cd revuo/deploy
 ```
 
 ## 6. Configurer
@@ -100,15 +100,15 @@ Permissions demandées (minimales) : Metadata (lecture), Contents (lecture), Pul
 5. Sur GitHub : Settings > Developer settings > GitHub Apps > votre app > Advanced > Recent Deliveries : les livraisons doivent être en 202.
 
 ## Exploitation
-| Action | Commande (depuis `revue-ia/deploy`) |
+| Action | Commande (depuis `revuo/deploy`) |
 |---|---|
 | Logs | `docker compose logs -f app` |
 | Mettre à jour | `git pull && docker compose up -d --build` |
 | Redémarrer | `docker compose restart app` |
 | Sauvegarder | `./backup.sh` (fichier dans `backups/`, à copier hors du serveur) |
-| Cron quotidien | `0 3 * * * cd /home/vous/revue-ia/deploy && ./backup.sh` |
+| Cron quotidien | `0 3 * * * cd /home/vous/revuo/deploy && ./backup.sh` |
 
-Restaurer : `docker compose down`, remplacer `/data/revue-ia.sqlite` dans le volume par la sauvegarde (même `MASTER_KEY`), `docker compose up -d`.
+Restaurer : `docker compose down`, remplacer `/data/revuo.sqlite` dans le volume par la sauvegarde (même `MASTER_KEY`), `docker compose up -d`.
 
 ## Dépannage
 | Symptôme | Piste |
