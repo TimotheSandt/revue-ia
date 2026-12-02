@@ -5,6 +5,7 @@ import fastifyFormbody from "@fastify/formbody";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { type Env, sessionTtlSeconds } from "../config/env.js";
 import type { SecretStore } from "../db/index.js";
+import { type User, UserStore } from "../accounts/users.js";
 import { CSS, esc, layout } from "./html.js";
 import { RateLimiter } from "./ratelimit.js";
 import { type Session, SessionStore } from "./sessions.js";
@@ -22,6 +23,8 @@ export interface WebDeps {
 export interface AuthedRequest extends FastifyRequest {
   session: Session;
   sessionId: string;
+  /** Compte du site (rôle effectif, `.env` compris). */
+  user: User;
 }
 
 export const SESSION_COOKIE = "revuo_sid";
@@ -38,6 +41,8 @@ export function safeEqual(a: string, b: string): boolean {
 export interface WebContext {
   deps: WebDeps;
   sessions: SessionStore;
+  /** Comptes du site (USR-01). */
+  users: UserStore;
   /** Limiteur de la connexion GitHub (par IP). */
   authLimiter: RateLimiter;
   /** Limiteur des essais de second facteur (par IP), distinct de celui de la connexion GitHub. */
@@ -46,6 +51,8 @@ export interface WebContext {
   requireAuth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   /** preHandler : session valide (second facteur pas encore validé). */
   requirePrimary: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  /** preHandler : comme requireAuth, et compte administrateur. */
+  requireAdmin: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   /** Envoie une page HTML complète. */
   render: (reply: FastifyReply, title: string, body: string, req?: FastifyRequest, opts?: { scripts?: string[]; status?: number }) => FastifyReply;
   cookieOpts: { httpOnly: true; sameSite: "lax"; secure: boolean; path: string };
@@ -58,6 +65,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const base = deps.env.PUBLIC_URL.replace(/\/$/, "");
   const origin = new URL(base).origin;
   const sessions = new SessionStore(deps.db, now);
+  const users = new UserStore(deps.db, deps.env);
   const authLimiter = new RateLimiter(20, 15 * 60_000, now);
   // Budget distinct pour les retours OAuth : un départ accepté n'est jamais bloqué à son retour.
   const callbackLimiter = new RateLimiter(20, 15 * 60_000, now);
@@ -88,12 +96,13 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     const id = req.cookies[SESSION_COOKIE];
     const session = sessions.get(id);
     if (!session || !id) return undefined;
-    // Un compte retiré de WEB_ALLOWED_LOGINS perd aussitôt ses sessions.
-    if (!deps.env.WEB_ALLOWED_LOGINS.includes(session.login)) {
+    // Un compte suspendu, ou retiré de .env, perd aussitôt ses sessions.
+    const user = users.effective(session.login);
+    if (!user) {
       sessions.destroyAllFor(session.login);
       return undefined;
     }
-    return { id, session };
+    return { id, session, user };
   };
 
   /** Toute requête qui modifie l'état doit porter le jeton CSRF de la session et venir de notre origine. */
@@ -106,18 +115,21 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     return token !== "" && safeEqual(token, session.csrf);
   };
 
-  const guard = (needMfa: boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
+  const guard = (needMfa: boolean, needAdmin = false) => async (req: FastifyRequest, reply: FastifyReply) => {
     const s = sessionOf(req);
     if (!s) return reply.redirect("/login");
     if (needMfa && !s.session.mfaOk) return reply.redirect("/login/2fa");
     if (!checkCsrf(req, s.session)) return reply.code(403).type("text/plain").send("Jeton CSRF invalide");
     (req as AuthedRequest).session = s.session;
     (req as AuthedRequest).sessionId = s.id;
+    (req as AuthedRequest).user = s.user;
+    if (needAdmin && s.user.role !== "admin") return reply.code(403).type("text/plain").send("Réservé aux administrateurs");
   };
 
   const render: WebContext["render"] = (reply, title, body, req, opts = {}) => {
     const s = req ? (req as Partial<AuthedRequest>).session : undefined;
-    const user = s?.mfaOk ? { login: s.login, csrf: s.csrf } : undefined;
+    const u = req ? (req as Partial<AuthedRequest>).user : undefined;
+    const user = s?.mfaOk ? { login: s.login, csrf: s.csrf, admin: u?.role === "admin" } : undefined;
     return reply.code(opts.status ?? 200).type("text/html; charset=utf-8").send(layout(title, body, user, opts));
   };
 
@@ -134,12 +146,19 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   app.get("/login", async (req, reply) => {
     if (sessionOf(req)?.session.mfaOk) return reply.redirect("/app");
     const ready = deps.secrets.get("github_client_id") !== undefined;
-    const open = deps.env.WEB_ALLOWED_LOGINS.length > 0;
+    const mode = deps.env.SIGNUP_MODE;
+    const open = deps.env.WEB_ALLOWED_LOGINS.length > 0 || deps.env.ADMIN_LOGINS.length > 0 || mode !== "closed";
+    const intro =
+      mode === "open"
+        ? "Connexion ou inscription avec votre compte GitHub, puis second facteur."
+        : mode === "approval"
+          ? "Connexion avec votre compte GitHub, puis second facteur. Un nouveau compte doit être validé par un administrateur."
+          : "Accès réservé aux comptes autorisés, avec second facteur.";
     const body = !ready
       ? `<p>L'app GitHub n'est pas encore créée : ouvrez <code>/setup</code> (voir la doc d'installation).</p>`
       : !open
-        ? `<p class="error">Aucun compte autorisé : renseignez <code>WEB_ALLOWED_LOGINS</code> dans <code>.env</code>.</p>`
-        : `<p>Accès réservé aux comptes autorisés, avec second facteur.</p><p><a href="/auth/github"><button type="button">Se connecter avec GitHub</button></a></p>`;
+        ? `<p class="error">Aucun compte autorisé : renseignez <code>ADMIN_LOGINS</code> (ou <code>WEB_ALLOWED_LOGINS</code>) dans <code>.env</code>.</p>`
+        : `<p>${intro}</p><p><a href="/auth/github"><button type="button">Se connecter avec GitHub</button></a></p>`;
     return render(reply, "Connexion", body);
   });
 
@@ -207,9 +226,18 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     // Le jeton utilisateur ne sert qu'à connaître l'identité : il n'est jamais conservé.
     if (!userRes.ok || !user.login || typeof user.id !== "number") return fail("Profil GitHub illisible.", 502);
     const login = user.login.toLowerCase();
-    if (!deps.env.WEB_ALLOWED_LOGINS.includes(login)) {
-      req.log.warn({ login }, "connexion refusée : compte non autorisé");
-      return fail("Ce compte GitHub n'est pas autorisé.", 403);
+    const outcome = users.onLogin(login, user.id);
+    if (outcome.kind === "refused") {
+      req.log.warn({ login, reason: outcome.reason }, "connexion refusée");
+      return fail(outcome.reason === "closed" ? "Ce compte GitHub n'est pas autorisé." : "Ce compte est désactivé.", 403);
+    }
+    if (outcome.kind === "pending") {
+      req.log.info({ login }, "connexion d'un compte en attente de validation");
+      return render(
+        reply,
+        "Compte en attente",
+        `<p>Votre compte <strong>${esc(login)}</strong> est enregistré. Un administrateur doit le valider avant votre première connexion.</p><p><a href="/login">Retour</a></p>`,
+      );
     }
     const ttl = sessionTtlSeconds(deps.env);
     const { id } = sessions.create(login, user.id, ttl * 1000, false);
@@ -231,10 +259,12 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const ctx: WebContext = {
     deps,
     sessions,
+    users,
     authLimiter,
     mfaLimiter,
     requireAuth: guard(true),
     requirePrimary: guard(false),
+    requireAdmin: guard(true, true),
     render,
     cookieOpts,
   };

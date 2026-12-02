@@ -5,6 +5,7 @@ import type { SecretStore } from "./db/index.js";
 import { registerSetupRoutes } from "./github/manifest.js";
 import { verifySignature } from "./github/signature.js";
 import { registerWeb, type WebDeps } from "./web/index.js";
+import { registerAdminPages } from "./web/admin.js";
 import { registerHistoryPages } from "./web/history.js";
 import { registerMfa } from "./web/mfa.js";
 import { registerProviderPages } from "./web/providers.js";
@@ -58,6 +59,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     registerRepoPages(app, web);
     registerProviderPages(app, web);
     registerHistoryPages(app, web);
+    registerAdminPages(app, web);
   }
 
   app.get("/healthz", async () => ({ status: "ok" }));
