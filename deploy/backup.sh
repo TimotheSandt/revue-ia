@@ -8,7 +8,7 @@ docker compose exec -T app node -e "
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 try { fs.unlinkSync('/data/backup.sqlite'); } catch {}
-new DatabaseSync('/data/revue-ia.sqlite').exec(\"VACUUM INTO '/data/backup.sqlite'\");
+new DatabaseSync('/data/revuo.sqlite').exec(\"VACUUM INTO '/data/backup.sqlite'\");
 "
 out="backups/revuo-$(date +%Y%m%d-%H%M%S).sqlite"
 docker compose cp app:/data/backup.sqlite "$out"

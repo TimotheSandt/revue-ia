@@ -8,7 +8,7 @@ import { ReviewStore } from "./review/store.js";
 import { buildServer } from "./server.js";
 
 const env = loadEnv();
-const db = openDb(join(env.DATA_DIR, "revue-ia.sqlite"));
+const db = openDb(join(env.DATA_DIR, "revuo.sqlite"));
 const secrets = new SecretStore(db, env.MASTER_KEY);
 
 // Le client GitHub est créé à la demande : l'app peut être créée après le démarrage (/setup).

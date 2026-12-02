@@ -1,4 +1,4 @@
-# revue-ia (app GitHub : Revuo)
+# Revuo
 
 Service auto-hébergé de revue de code par IA pour GitHub (nom provisoire). Projet générique et open source.
 Une GitHub App relit les PR des dépôts de l'utilisateur ; les dépôts externes sont surveillés par polling et la revue part par mail. Site de configuration protégé (OAuth GitHub + 2FA). Fournisseurs d'IA interchangeables avec repli.
@@ -11,8 +11,9 @@ Une GitHub App relit les PR des dépôts de l'utilisateur ; les dépôts externe
 TypeScript, Node 24, Fastify, Octokit, SQLite, htmx (rendu serveur), Docker Compose + Caddy.
 
 ## Règles Git
-- `main` : réservée à l'utilisateur, ne jamais la modifier. `dev` : intégration, jamais de commit direct.
-- Une branche par jalon `milestone/<jalon>` ; branches courtes `feat/`, `fix/`, `chore/`, `docs/` fusionnées par PR dans la branche de jalon ; PR jalon → `dev` ; PR `dev` → `main` ouverte par l'utilisateur (merge commit, jamais squash).
+- `main` : réservée à l'utilisateur, ne jamais la modifier ni la fusionner. `dev` : intégration, jamais de commit direct ; sur autorisation de l'utilisateur (donnée le 2026-12-02), l'agent fusionne en merge commit, CI verte, les PR de lots vers la branche de jalon et la PR jalon → `dev`.
+- Empilage : base de chaque PR = branche de jalon (jamais une autre branche courte), sinon le contenu n'arrive pas dans le jalon.
+- Une branche par jalon `milestone/<jalon>` ; branches courtes `feat/`, `fix/`, `chore/`, `docs/` fusionnées par PR dans la branche de jalon ; PR jalon → `dev` ; PR `dev` → `main` ouverte et fusionnée par l'utilisateur (merge commit, jamais squash).
 - Commits petits : `type(ID): résumé`. `git mv` dans des commits séparés.
 - Interdits : push forcé, `--no-verify`, réécriture d'historique partagé, secrets, gros binaires.
 
@@ -34,6 +35,5 @@ Typage et lint sans erreur, tests ajoutés et verts, docs et STATUS à jour, com
 
 ## Pièges
 - `node:sqlite` (Node intégré, expérimental) : pas de better-sqlite3.
-- Les PR sont empilées tant que les précédentes ne sont pas fusionnées : chaque lot est basé sur la branche du lot précédent.
 - Vérifier la signature HMAC des webhooks avant tout traitement.
 - Le jeton d'abonnement Claude consomme le quota de l'abonnement : prévoir le repli sur clé API.

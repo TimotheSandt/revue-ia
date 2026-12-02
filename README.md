@@ -1,4 +1,4 @@
-# Revuo (dépôt `revue-ia`)
+# Revuo
 
 Service auto-hébergé de revue de code par IA pour GitHub. Une GitHub App relit vos pull requests, publie un résumé et des commentaires sur les lignes, et répond aux mentions `@revuo`. Sous licence MIT.
 
