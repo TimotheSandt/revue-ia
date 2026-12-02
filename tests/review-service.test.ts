@@ -124,7 +124,7 @@ describe("ReviewService : pull requests", () => {
   it("une livraison en échec peut être redistribuée", async () => {
     const s = setup({}, "désolé, pas de JSON");
     await expect(s.service.handle("pull_request", "d1", prEvent())).rejects.toThrow(/sans JSON/);
-    s.complete.mockResolvedValueOnce({ text: answer, model: "m1", usage: { inputTokens: 1, outputTokens: 1, costUsd: null } });
+    s.complete.mockResolvedValueOnce({ text: answer, model: "m1", usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.01 } });
     await s.service.handle("pull_request", "d1", prEvent());
     expect(s.api.createReview).toHaveBeenCalledTimes(1);
   });
