@@ -1,0 +1,243 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import fastifyCookie from "@fastify/cookie";
+import fastifyFormbody from "@fastify/formbody";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { type Env, sessionTtlSeconds } from "../config/env.js";
+import type { SecretStore } from "../db/index.js";
+import { CSS, esc, layout } from "./html.js";
+import { RateLimiter } from "./ratelimit.js";
+import { type Session, SessionStore } from "./sessions.js";
+
+export interface WebDeps {
+  env: Env;
+  secrets: SecretStore;
+  db: DatabaseSync;
+  fetch?: typeof fetch;
+  now?: () => number;
+  /** Dépôts où l'app GitHub est installée (page Dépôts). */
+  listRepos?: () => Promise<{ fullName: string; private: boolean }[]>;
+}
+
+export interface AuthedRequest extends FastifyRequest {
+  session: Session;
+  sessionId: string;
+}
+
+export const SESSION_COOKIE = "revuo_sid";
+const STATE_COOKIE = "revuo_oauth";
+const STATE_TTL_MS = 10 * 60_000;
+
+export function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** Contexte partagé par les routes du site (auth, CSRF, rendu). */
+export interface WebContext {
+  deps: WebDeps;
+  sessions: SessionStore;
+  /** Limiteur de la connexion GitHub (par IP). */
+  authLimiter: RateLimiter;
+  /** Limiteur des essais de second facteur (par IP), distinct de celui de la connexion GitHub. */
+  mfaLimiter: RateLimiter;
+  /** preHandler : session valide et second facteur validé. */
+  requireAuth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  /** preHandler : session valide (second facteur pas encore validé). */
+  requirePrimary: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  /** Envoie une page HTML complète. */
+  render: (reply: FastifyReply, title: string, body: string, req?: FastifyRequest, opts?: { scripts?: string[]; status?: number }) => FastifyReply;
+  cookieOpts: { httpOnly: true; sameSite: "lax"; secure: boolean; path: string };
+}
+
+/** Enregistre le site de configuration : connexion GitHub, sessions, CSRF, limitation de débit. */
+export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
+  const now = deps.now ?? Date.now;
+  const f = deps.fetch ?? fetch;
+  const base = deps.env.PUBLIC_URL.replace(/\/$/, "");
+  const origin = new URL(base).origin;
+  const sessions = new SessionStore(deps.db, now);
+  const authLimiter = new RateLimiter(20, 15 * 60_000, now);
+  // Budget distinct pour les retours OAuth : un départ accepté n'est jamais bloqué à son retour.
+  const callbackLimiter = new RateLimiter(20, 15 * 60_000, now);
+  const mfaLimiter = new RateLimiter(20, 15 * 60_000, now);
+  const cookieOpts = { httpOnly: true as const, sameSite: "lax" as const, secure: base.startsWith("https://"), path: "/" };
+  const states = new Map<string, number>();
+
+  void app.register(fastifyCookie);
+  void app.register(fastifyFormbody, { bodyLimit: 256 * 1024 });
+
+  // En-têtes de sécurité sur toutes les pages HTML.
+  app.addHook("onSend", async (_req, reply, payload) => {
+    const type = String(reply.getHeader("content-type") ?? "");
+    if (type.startsWith("text/html")) {
+      reply.header(
+        "content-security-policy",
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://avatars.githubusercontent.com; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'",
+      );
+      reply.header("x-frame-options", "DENY");
+      reply.header("referrer-policy", "same-origin");
+      reply.header("cache-control", "no-store");
+    }
+    reply.header("x-content-type-options", "nosniff");
+    return payload;
+  });
+
+  const sessionOf = (req: FastifyRequest) => {
+    const id = req.cookies[SESSION_COOKIE];
+    const session = sessions.get(id);
+    if (!session || !id) return undefined;
+    // Un compte retiré de WEB_ALLOWED_LOGINS perd aussitôt ses sessions.
+    if (!deps.env.WEB_ALLOWED_LOGINS.includes(session.login)) {
+      sessions.destroyAllFor(session.login);
+      return undefined;
+    }
+    return { id, session };
+  };
+
+  /** Toute requête qui modifie l'état doit porter le jeton CSRF de la session et venir de notre origine. */
+  const checkCsrf = (req: FastifyRequest, session: Session): boolean => {
+    if (req.method === "GET" || req.method === "HEAD") return true;
+    const o = req.headers.origin;
+    if (o !== undefined && o !== origin) return false;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const token = typeof body._csrf === "string" ? body._csrf : String(req.headers["x-csrf-token"] ?? "");
+    return token !== "" && safeEqual(token, session.csrf);
+  };
+
+  const guard = (needMfa: boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
+    const s = sessionOf(req);
+    if (!s) return reply.redirect("/login");
+    if (needMfa && !s.session.mfaOk) return reply.redirect("/login/2fa");
+    if (!checkCsrf(req, s.session)) return reply.code(403).type("text/plain").send("Jeton CSRF invalide");
+    (req as AuthedRequest).session = s.session;
+    (req as AuthedRequest).sessionId = s.id;
+  };
+
+  const render: WebContext["render"] = (reply, title, body, req, opts = {}) => {
+    const s = req ? (req as Partial<AuthedRequest>).session : undefined;
+    const user = s?.mfaOk ? { login: s.login, csrf: s.csrf } : undefined;
+    return reply.code(opts.status ?? 200).type("text/html; charset=utf-8").send(layout(title, body, user, opts));
+  };
+
+  const limited = (req: FastifyRequest, reply: FastifyReply, limiter = authLimiter): boolean => {
+    if (limiter.take(req.ip)) return false;
+    void reply.code(429).header("retry-after", "900").type("text/plain").send("Trop de tentatives, réessayez plus tard.");
+    return true;
+  };
+
+  app.get("/static/app.css", async (_req, reply) => reply.type("text/css").header("cache-control", "public, max-age=3600").send(CSS));
+
+  app.get("/", async (_req, reply) => reply.redirect("/app"));
+
+  app.get("/login", async (req, reply) => {
+    if (sessionOf(req)?.session.mfaOk) return reply.redirect("/app");
+    const ready = deps.secrets.get("github_client_id") !== undefined;
+    const open = deps.env.WEB_ALLOWED_LOGINS.length > 0;
+    const body = !ready
+      ? `<p>L'app GitHub n'est pas encore créée : ouvrez <code>/setup</code> (voir la doc d'installation).</p>`
+      : !open
+        ? `<p class="error">Aucun compte autorisé : renseignez <code>WEB_ALLOWED_LOGINS</code> dans <code>.env</code>.</p>`
+        : `<p>Accès réservé aux comptes autorisés, avec second facteur.</p><p><a href="/auth/github"><button type="button">Se connecter avec GitHub</button></a></p>`;
+    return render(reply, "Connexion", body);
+  });
+
+  app.get("/auth/github", async (req, reply) => {
+    if (limited(req, reply)) return reply;
+    const clientId = deps.secrets.get("github_client_id");
+    if (!clientId) return reply.redirect("/login");
+    for (const [k, exp] of states) if (exp < now()) states.delete(k);
+    const state = randomBytes(24).toString("base64url");
+    states.set(state, now() + STATE_TTL_MS);
+    // L'état est aussi lié au navigateur : un lien de connexion forgé ne peut pas ouvrir une session chez quelqu'un d'autre.
+    void reply.setCookie(STATE_COOKIE, state, { ...cookieOpts, maxAge: STATE_TTL_MS / 1000 });
+    const url = new URL("https://github.com/login/oauth/authorize");
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set("redirect_uri", `${base}/auth/github/callback`);
+    url.searchParams.set("state", state);
+    url.searchParams.set("allow_signup", "false");
+    return reply.redirect(url.toString());
+  });
+
+  app.get("/auth/github/callback", async (req, reply) => {
+    if (limited(req, reply, callbackLimiter)) return reply;
+    const { code, state } = req.query as { code?: string; state?: string };
+    const cookieState = req.cookies[STATE_COOKIE];
+    const exp = state ? states.get(state) : undefined;
+    const fail = (msg: string, status = 400) => render(reply, "Connexion refusée", `<p class="error">${esc(msg)}</p><p><a href="/login">Recommencer</a></p>`, undefined, { status });
+    // Le cookie d'état n'est effacé que s'il appartient à ce retour : un retour d'un autre onglet ne casse pas la connexion en cours.
+    if (!state || !cookieState || !safeEqual(cookieState, state)) return fail("État de connexion invalide ou expiré.");
+    states.delete(state);
+    void reply.clearCookie(STATE_COOKIE, { path: "/" });
+    if (!code || !exp || exp < now()) return fail("État de connexion invalide ou expiré.");
+    const clientId = deps.secrets.get("github_client_id");
+    const clientSecret = deps.secrets.get("github_client_secret");
+    if (!clientId || !clientSecret) return fail("App GitHub non configurée.", 503);
+
+    // Erreur réseau vers GitHub : page d'échec avec lien « Recommencer » (l'état OAuth est déjà consommé).
+    const unreachable = (e: unknown) => {
+      req.log.warn({ err: e instanceof Error ? e.message : e }, "GitHub injoignable pendant la connexion");
+      return fail("GitHub est injoignable, réessayez.", 502);
+    };
+    let tokRes: Response;
+    try {
+      tokRes = await f("https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json", "user-agent": "revuo" },
+        body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: `${base}/auth/github/callback` }),
+      });
+    } catch (e) {
+      return unreachable(e);
+    }
+    const tok = (await tokRes.json().catch(() => ({}))) as { access_token?: string };
+    if (!tokRes.ok || !tok.access_token) {
+      req.log.warn({ status: tokRes.status }, "échange du code OAuth refusé");
+      return fail("GitHub a refusé la connexion.", 502);
+    }
+    let userRes: Response;
+    try {
+      userRes = await f("https://api.github.com/user", {
+        headers: { authorization: `Bearer ${tok.access_token}`, accept: "application/vnd.github+json", "user-agent": "revuo" },
+      });
+    } catch (e) {
+      return unreachable(e);
+    }
+    const user = (await userRes.json().catch(() => ({}))) as { login?: string; id?: number };
+    // Le jeton utilisateur ne sert qu'à connaître l'identité : il n'est jamais conservé.
+    if (!userRes.ok || !user.login || typeof user.id !== "number") return fail("Profil GitHub illisible.", 502);
+    const login = user.login.toLowerCase();
+    if (!deps.env.WEB_ALLOWED_LOGINS.includes(login)) {
+      req.log.warn({ login }, "connexion refusée : compte non autorisé");
+      return fail("Ce compte GitHub n'est pas autorisé.", 403);
+    }
+    const ttl = sessionTtlSeconds(deps.env);
+    const { id } = sessions.create(login, user.id, ttl * 1000, false);
+    void reply.setCookie(SESSION_COOKIE, id, { ...cookieOpts, maxAge: ttl });
+    req.log.info({ login }, "connexion GitHub réussie");
+    return reply.redirect("/login/2fa");
+  });
+
+  app.post("/logout", async (req, reply) => {
+    const s = sessionOf(req);
+    if (s) {
+      if (!checkCsrf(req, s.session)) return reply.code(403).type("text/plain").send("Jeton CSRF invalide");
+      sessions.destroy(s.id);
+    }
+    void reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    return reply.redirect("/login");
+  });
+
+  const ctx: WebContext = {
+    deps,
+    sessions,
+    authLimiter,
+    mfaLimiter,
+    requireAuth: guard(true),
+    requirePrimary: guard(false),
+    render,
+    cookieOpts,
+  };
+
+  return ctx;
+}

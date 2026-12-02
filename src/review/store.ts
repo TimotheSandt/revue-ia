@@ -1,0 +1,191 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { Usage } from "../providers/types.js";
+
+export interface FindingRecord {
+  path: string;
+  line: number;
+  severity: string;
+  title: string;
+  placed: boolean;
+}
+
+/** Historique des revues, des constats et des livraisons de webhooks. */
+export class ReviewStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  /** true la première fois qu'un identifiant de livraison est vu (GitHub peut rejouer). */
+  claimDelivery(id: string): boolean {
+    if (!id) return true;
+    return Number(this.db.prepare("INSERT OR IGNORE INTO deliveries (id, done) VALUES (?, 0)").run(id).changes) > 0;
+  }
+
+  /** Marque une livraison comme traitée jusqu'au bout. */
+  completeDelivery(id: string): void {
+    if (id) this.db.prepare("UPDATE deliveries SET done=1 WHERE id=?").run(id);
+  }
+
+  /** Oublie une livraison dont le traitement a échoué : une redistribution depuis GitHub sera traitée. */
+  releaseDelivery(id: string): void {
+    if (id) this.db.prepare("DELETE FROM deliveries WHERE id=?").run(id);
+  }
+
+  /**
+   * Au démarrage : une revue restée « running » a été interrompue (arrêt du processus, la file est en mémoire).
+   * Elle passe en échec pour que le commit redevienne relisible, et les livraisons inachevées sont oubliées
+   * pour qu'une redistribution depuis GitHub soit traitée. Retourne le nombre de revues concernées.
+   */
+  failInterrupted(): number {
+    this.db.prepare("DELETE FROM deliveries WHERE done=0").run();
+    return Number(
+      this.db
+        .prepare("UPDATE reviews SET status='failed', error='interrompue (redémarrage du serveur)', finished_at=datetime('now') WHERE status='running'")
+        .run().changes,
+    );
+  }
+
+  /** Démarre une revue ; undefined si ce commit est déjà relu ou en cours (sauf `force`). */
+  begin(repo: string, pr: number, sha: string, trigger: string, force: boolean, kind: "review" | "question" = "review"): number | undefined {
+    if (!force) {
+      const dup = this.db
+        .prepare("SELECT id FROM reviews WHERE kind='review' AND repo=? AND pr_number=? AND head_sha=? AND status IN ('running','done')")
+        .get(repo, pr, sha);
+      if (dup) return undefined;
+    }
+    const r = this.db
+      .prepare("INSERT INTO reviews (repo, pr_number, head_sha, trigger, status, kind) VALUES (?,?,?,?, 'running', ?)")
+      .run(repo, pr, sha, trigger, kind);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Enregistre fournisseur, jetons et coût dès la réponse du modèle : une publication GitHub ratée ne les perd pas. */
+  recordUsage(id: number, o: { provider: string; model: string; usage: Usage }): void {
+    this.db
+      .prepare("UPDATE reviews SET provider=?, model=?, input_tokens=?, output_tokens=?, cost_usd=? WHERE id=?")
+      .run(o.provider, o.model, o.usage.inputTokens, o.usage.outputTokens, o.usage.costUsd, id);
+  }
+
+  finish(id: number, o: { provider: string; model: string; usage: Usage; summary: string }): void {
+    this.db
+      .prepare(
+        `UPDATE reviews SET status='done', provider=?, model=?, input_tokens=?, output_tokens=?, cost_usd=?, summary=?, finished_at=datetime('now') WHERE id=?`,
+      )
+      .run(o.provider, o.model, o.usage.inputTokens, o.usage.outputTokens, o.usage.costUsd, o.summary, id);
+  }
+
+  fail(id: number, error: string): void {
+    this.db.prepare("UPDATE reviews SET status='failed', error=?, finished_at=datetime('now') WHERE id=?").run(error.slice(0, 1000), id);
+  }
+
+  /** Dernier commit relu avec succès pour cette PR. */
+  lastReviewedSha(repo: string, pr: number): string | undefined {
+    const row = this.db
+      .prepare("SELECT head_sha FROM reviews WHERE kind='review' AND repo=? AND pr_number=? AND status='done' ORDER BY id DESC LIMIT 1")
+      .get(repo, pr) as { head_sha: string } | undefined;
+    return row?.head_sha;
+  }
+
+  addFindings(reviewId: number, findings: FindingRecord[]): void {
+    const st = this.db.prepare("INSERT INTO findings (review_id, path, line, severity, title, placed) VALUES (?,?,?,?,?,?)");
+    for (const f of findings) st.run(reviewId, f.path, f.line, f.severity, f.title, f.placed ? 1 : 0);
+  }
+
+  /** Constats déjà signalés sur cette PR (pour éviter les doublons aux revues suivantes). */
+  previousFindings(repo: string, pr: number): FindingRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT f.path, f.line, f.severity, f.title, f.placed FROM findings f JOIN reviews r ON r.id=f.review_id
+         WHERE r.repo=? AND r.pr_number=? AND r.status='done' ORDER BY f.id DESC LIMIT 100`,
+      )
+      .all(repo, pr) as { path: string; line: number; severity: string; title: string; placed: number }[];
+    return rows.map((r) => ({ ...r, placed: r.placed === 1 }));
+  }
+
+  // ---------- Lecture pour le site (WEB-07, WEB-08) ----------
+
+  /** Revues les plus récentes d'abord, filtrables par dépôt et statut. */
+  list(f: { repo?: string; status?: string; limit: number; offset: number }): { rows: ReviewRow[]; total: number } {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (f.repo) {
+      where.push("lower(repo) = ?");
+      args.push(f.repo.toLowerCase());
+    }
+    if (f.status) {
+      where.push("status = ?");
+      args.push(f.status);
+    }
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM reviews ${w}`).get(...args) as { n: number }).n);
+    const rows = this.db
+      .prepare(`SELECT ${REVIEW_COLS} FROM reviews ${w} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...args, f.limit, f.offset) as unknown as ReviewRow[];
+    return { rows, total };
+  }
+
+  get(id: number): (ReviewRow & { findings: FindingRecord[] }) | undefined {
+    const row = this.db.prepare(`SELECT ${REVIEW_COLS} FROM reviews WHERE id = ?`).get(id) as ReviewRow | undefined;
+    if (!row) return undefined;
+    const findings = (this.db
+      .prepare("SELECT path, line, severity, title, placed FROM findings WHERE review_id = ? ORDER BY id")
+      .all(id) as { path: string; line: number; severity: string; title: string; placed: number }[]).map((r) => ({ ...r, placed: r.placed === 1 }));
+    return { ...row, findings };
+  }
+
+  repos(): string[] {
+    return (this.db.prepare("SELECT DISTINCT repo FROM reviews ORDER BY repo").all() as { repo: string }[]).map((r) => r.repo);
+  }
+
+  /**
+   * Usage agrégé depuis `since` (format SQLite « AAAA-MM-JJ HH:MM:SS », UTC ; undefined = tout).
+   * `cost` ne somme que les coûts connus, y compris ceux d'appels dont la publication a échoué ;
+   * `unknownCost` compte les appels au fournisseur sans coût (abonnement, tarifs absents).
+   */
+  usage(by: "provider" | "repo" | "month", since?: string): UsageRow[] {
+    const key = by === "provider" ? "coalesce(provider, '(aucun)')" : by === "repo" ? "repo" : "substr(started_at, 1, 7)";
+    return this.db
+      .prepare(
+        `SELECT ${key} AS key, COUNT(*) AS calls,
+           SUM(status = 'done') AS done, SUM(status = 'failed') AS failed,
+           SUM(kind = 'review') AS reviews, SUM(kind = 'question') AS questions,
+           coalesce(SUM(input_tokens), 0) AS inputTokens, coalesce(SUM(output_tokens), 0) AS outputTokens,
+           coalesce(SUM(cost_usd), 0) AS cost, SUM(provider IS NOT NULL AND cost_usd IS NULL) AS unknownCost
+         FROM reviews WHERE started_at >= ? GROUP BY key ORDER BY ${by === "month" ? "key DESC" : "calls DESC, key"}`,
+      )
+      .all(since ?? "0000") as unknown as UsageRow[];
+  }
+}
+
+const REVIEW_COLS =
+  "id, repo, pr_number AS prNumber, head_sha AS headSha, trigger, kind, status, provider, model, input_tokens AS inputTokens, output_tokens AS outputTokens, cost_usd AS costUsd, summary, error, started_at AS startedAt, finished_at AS finishedAt";
+
+export interface ReviewRow {
+  id: number;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  trigger: string;
+  kind: "review" | "question";
+  status: "running" | "done" | "failed";
+  provider: string | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  summary: string | null;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface UsageRow {
+  key: string;
+  calls: number;
+  done: number;
+  failed: number;
+  reviews: number;
+  questions: number;
+  inputTokens: number;
+  outputTokens: number;
+  cost: number;
+  unknownCost: number;
+}
