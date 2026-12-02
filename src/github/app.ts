@@ -107,7 +107,8 @@ export class GitHubClient {
     const out: { fullName: string; installationId: number; private: boolean }[] = [];
     for (const inst of installs) {
       // Jusqu'à la dernière page (incomplète ou vide), sans plafond arbitraire.
-      // Une installation suspendue ou supprimée (403, 404) est ignorée ; toute autre erreur remonte.
+      // Une installation supprimée (404) ou suspendue (403 dont le corps le dit) est ignorée.
+      // Toute autre erreur remonte, dont un 403 de dépassement de quota : la liste serait incomplète.
       const mine: typeof out = [];
       try {
         for (let page = 1; ; page++) {
@@ -118,7 +119,7 @@ export class GitHubClient {
           if (r.repositories.length < 100) break;
         }
       } catch (e) {
-        if (e instanceof GitHubError && (e.status === 403 || e.status === 404)) continue;
+        if (e instanceof GitHubError && (e.status === 404 || (e.status === 403 && /suspend/i.test(e.body)))) continue;
         throw e;
       }
       out.push(...mine);

@@ -76,17 +76,21 @@ describe("GitHubClient", () => {
     expect(repos.at(-1)).toEqual({ fullName: "o/last", installationId: 101, private: false });
   });
 
-  it("ignore une installation suspendue ou supprimée, mais pas une panne", async () => {
-    const make = (status: number) =>
+  it("ignore une installation suspendue ou supprimée, mais pas une panne ni un quota", async () => {
+    const make = (status: number, body = "This installation has been suspended") =>
       vi.fn(async (url: string | URL | Request) => {
         const u = String(url);
         if (u.includes("/app/installations?")) return json([{ id: 1 }, { id: 2 }]);
-        if (u.includes("/installations/1/access_tokens")) return new Response("suspended", { status });
+        if (u.includes("/installations/1/access_tokens")) return new Response(JSON.stringify({ message: body }), { status });
         if (u.endsWith("/access_tokens")) return json({ token: "t", expires_at: new Date(Date.now() + 3_600_000).toISOString() }, 201);
         return json({ repositories: [{ full_name: "o/ok", private: false }] });
       });
-    const ok = new GitHubClient({ appId: "1", privateKey, fetch: make(403) as unknown as typeof fetch });
-    expect(await ok.listInstallationRepos()).toEqual([{ fullName: "o/ok", installationId: 2, private: false }]);
+    for (const status of [403, 404]) {
+      const ok = new GitHubClient({ appId: "1", privateKey, fetch: make(status) as unknown as typeof fetch });
+      expect(await ok.listInstallationRepos()).toEqual([{ fullName: "o/ok", installationId: 2, private: false }]);
+    }
+    const quota = new GitHubClient({ appId: "1", privateKey, fetch: make(403, "API rate limit exceeded") as unknown as typeof fetch });
+    await expect(quota.listInstallationRepos()).rejects.toBeInstanceOf(GitHubError);
     const ko = new GitHubClient({ appId: "1", privateKey, fetch: make(502) as unknown as typeof fetch });
     await expect(ko.listInstallationRepos()).rejects.toBeInstanceOf(GitHubError);
   });
