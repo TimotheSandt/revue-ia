@@ -2,10 +2,13 @@ import { join } from "node:path";
 import { loadEnv } from "./config/env.js";
 import { openDb, SecretStore } from "./db/index.js";
 import { GitHubClient } from "./github/app.js";
-import { buildProviders } from "./providers/index.js";
+import { agentCredentials, buildProviders } from "./providers/index.js";
 import { ReviewService } from "./review/service.js";
+import { AgentReviewer } from "./review/agent.js";
+import { RepoSettingsStore } from "./review/settings.js";
 import { ReviewStore } from "./review/store.js";
 import { buildServer } from "./server.js";
+import { providerKeysFrom } from "./web/providers.js";
 
 const env = loadEnv();
 const db = openDb(join(env.DATA_DIR, "revuo.sqlite"));
@@ -21,23 +24,35 @@ const getClient = (): GitHubClient => {
   return client;
 };
 
+const repoSettings = new RepoSettingsStore(db, env);
 const holder: { service?: ReviewService } = {};
 const app = buildServer({
   env,
   secrets,
+  db,
+  listRepos: () => getClient().listInstallationRepos(),
   onWebhook: (e) => holder.service!.handle(e.event, e.deliveryId, e.payload),
 });
 
 holder.service = new ReviewService({
   env,
   store: new ReviewStore(db),
-  providers: () => buildProviders(env),
+  providers: () => buildProviders(env, providerKeysFrom(secrets)),
+  settings: (repo) => repoSettings.effective(repo),
+  agent: () => {
+    const creds = agentCredentials(env, providerKeysFrom(secrets));
+    if (!creds) return undefined;
+    return new AgentReviewer({ ...creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
+  },
   getApi: async (id) => getClient().forInstallation(id),
   botSlug: () => secrets.get("github_app_slug"),
   log: app.log,
 });
 
-if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : aucune PR ne sera relue");
-if (buildProviders(env).length === 0) app.log.warn("Aucun fournisseur d'IA configuré (ANTHROPIC_API_KEY ou CLAUDE_CODE_OAUTH_TOKEN)");
+if (env.WEB_ALLOWED_LOGINS.length === 0) app.log.warn("WEB_ALLOWED_LOGINS est vide : personne ne peut se connecter au site");
+if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : seuls les dépôts dont les auteurs sont réglés sur le site seront relus");
+if (buildProviders(env, providerKeysFrom(secrets)).length === 0) {
+  app.log.warn("Aucun fournisseur d'IA configuré : page Fournisseurs du site, ou ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN");
+}
 
 await app.listen({ port: env.PORT, host: "0.0.0.0" });

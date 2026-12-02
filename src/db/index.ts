@@ -40,6 +40,52 @@ const MIGRATIONS: string[] = [
      id TEXT PRIMARY KEY,
      received_at TEXT NOT NULL DEFAULT (datetime('now'))
    )`,
+  `CREATE TABLE sessions (
+     id_hash TEXT PRIMARY KEY,
+     login TEXT NOT NULL,
+     github_id INTEGER NOT NULL,
+     csrf TEXT NOT NULL,
+     mfa_ok INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   );
+   CREATE INDEX idx_sessions_login ON sessions(login);
+   CREATE TABLE mfa_totp (
+     login TEXT PRIMARY KEY,
+     secret_encrypted TEXT NOT NULL,
+     confirmed INTEGER NOT NULL DEFAULT 0,
+     last_step INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE mfa_backup_codes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     login TEXT NOT NULL,
+     code_hash TEXT NOT NULL,
+     used_at INTEGER
+   );
+   CREATE TABLE mfa_passkeys (
+     credential_id TEXT PRIMARY KEY,
+     login TEXT NOT NULL,
+     public_key TEXT NOT NULL,
+     counter INTEGER NOT NULL,
+     transports TEXT NOT NULL DEFAULT '[]',
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     last_used_at INTEGER
+   )`,
+  `CREATE TABLE repo_settings (
+     repo TEXT PRIMARY KEY,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     allowed_authors TEXT,
+     target_branches TEXT,
+     language TEXT,
+     instructions TEXT,
+     publish_mode TEXT,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   )`,
+  // kind : 'review' (revue publiée) ou 'question' (réponse à une mention), pour le suivi des coûts.
+  `ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT 'review';
+   CREATE INDEX idx_reviews_started ON reviews(started_at)`,
+  `ALTER TABLE repo_settings ADD COLUMN review_strategy TEXT`,
 ];
 
 export function openDb(path: string): DatabaseSync {
@@ -79,6 +125,10 @@ export class SecretStore {
          ON CONFLICT(name) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_at = datetime('now')`,
       )
       .run(name, encrypt(value, this.masterKey));
+  }
+
+  delete(name: string): void {
+    this.db.prepare("DELETE FROM secrets WHERE name = ?").run(name);
   }
 
   get(name: string): string | undefined {

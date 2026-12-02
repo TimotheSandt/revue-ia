@@ -45,9 +45,47 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | SRV-02 | `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`. Image construite (`docker build`, exit 0). Conteneur lancé : `/healthz` 200, webhook sans secret 503, mauvaise signature 401, webhook signé 202 puis erreur loguée « App GitHub non configurée » (câblage `index.ts` → `ReviewService` prouvé), `/setup` 401 sans bon jeton et 200 avec, processus non-root (uid 1000). `docker compose config -q` valide, `caddy validate` : « Valid configuration ». |
 | DOC-01 | `docs/INSTALLATION.md` (VPS, DNS, durcissement, Docker, config, démarrage, création de l'app, vérification, exploitation, dépannage), `README.md`, `deploy/backup.sh`. **Partiel** : jamais suivie sur un vrai VPS vierge. |
 
+## M2 : site de configuration
+
+### Lot « authentification » (branche `feat/web-auth`)
+| ID | Preuve |
+|---|---|
+| WEB-01 | `src/web/index.ts` `registerWeb` : `/auth/github` (état aléatoire lié au navigateur par cookie), `/auth/github/callback` (échange du code, `GET /user`, contrôle `WEB_ALLOWED_LOGINS`, jeton utilisateur jamais conservé) ; `buildManifest` déclare `callback_urls`. `tests/web-auth.test.ts` « connexion GitHub » : 7 cas (redirection, état forgé ou venant d'un autre navigateur, compte non autorisé, code refusé, cookie `HttpOnly; Secure; SameSite=Lax`, empreinte seule en base). |
+| WEB-02 | `src/web/sessions.ts` `SessionStore` (migration 3, SHA-256 de l'identifiant, expiration), `checkCsrf` (jeton de session + contrôle `Origin`), `src/web/ratelimit.ts` `RateLimiter`, en-têtes CSP/`X-Frame-Options`/`nosniff` (hook `onSend`) ; tests : CSRF absent, faux ou autre origine → 403, déconnexion, expiration, 21ᵉ tentative → 429, en-têtes, aucune balise `<script>` ni `style=` en ligne. |
+| WEB-03 | `src/web/totp.ts` (RFC 6238, vecteurs RFC 4226 et 6238 vérifiés, tolérance ±1 pas, anti-rejeu), `src/web/mfa-store.ts` `MfaStore` (secret chiffré AES-GCM, 10 codes de secours stockés en SHA-256, usage unique), `src/web/mfa.ts` (inscription obligatoire à la première connexion, renouvellement de l'identifiant de session après le second facteur, 10 essais par compte), `src/cli/reset-mfa.ts` ; `tests/totp.test.ts`, `tests/web-auth.test.ts` « second facteur TOTP » : 6 cas. |
+| WEB-04 | `src/web/mfa.ts` routes `/app/security/passkeys/*` et `/login/2fa/passkey/*` (`@simplewebauthn/server`, défi à usage unique de 5 min, compteur mis à jour), script navigateur `/static/passkey.js` ; tests avec un authentificateur logiciel P-256 (`tests/web-helpers.ts` `SoftAuthenticator`) : ajout puis connexion, autre origine refusée, défi rejoué refusé, CSRF exigé, dernier facteur non retirable. **Navigateur réel** : Chromium (Playwright) avec authentificateur virtuel WebAuthn, serveur `node dist/index.js` : ajout de la passkey puis connexion par passkey jusqu'à `/app` (« Tableau de bord »), le 2026-12-02. |
+
+### Lot « dépôts et fournisseurs » (branche `feat/web-depots`)
+| ID | Preuve |
+|---|---|
+| WEB-05 | `src/review/settings.ts` `RepoSettingsStore` (migration 4, surcharge par dépôt, champ vide = valeur de `.env`), `src/web/repos.ts` `registerRepoPages` (liste des dépôts installés via `GitHubClient.listInstallationRepos`, formulaire validé `parseRepoForm`), `ReviewService` lit `settings(repo)` (dépôt activé, auteurs, branches, langue, consignes). `tests/web-settings.test.ts` : formulaire, réglages effectifs, pipeline (auteur et branche propres au dépôt, langue et consignes dans le prompt, dépôt désactivé ignoré y compris les mentions), pages (liste, enregistrement, réinitialisation, contenu échappé, nom invalide → 404) ; `tests/github-app.test.ts` (pagination des installations). |
+| WEB-06 | Mode de publication par dépôt prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Mode de revue : voir le lot « mode agent » ci-dessous. |
+| WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
+
+Suites de la revue CodeRabbit de la PR #11 (11 remarques, toutes corrigées) : changement de facteur et fermeture des autres sessions dans une même transaction ; validation TOTP ou code de secours puis promotion de session dans la transaction qui vérifie que la session existe encore (course avec `reset-mfa`) ; codes de secours de 80 bits ; `reset-mfa` distingue facteurs et sessions ; `TRUST_PROXY` (adresses des proxys de confiance) au lieu de `trustProxy: true`, test « X-Forwarded-For forgé » ; `RateLimiter` à purge périodique et nombre de clés borné (nouvelles clés refusées au plafond, aucune clé suivie oubliée) ; pagination complète des installations et des dépôts (test 101 installations × 1 001 dépôts) ; une revue en file n'est ni lancée ni publiée si le dépôt a été désactivé ; « , » dans les auteurs = valeur globale ; codes TOTP refusés de façon déterministe dans les tests.
+
+### Lot « historique et coûts » (branche `feat/web-historique`)
+| ID | Preuve |
+|---|---|
+| WEB-07 | `src/review/store.ts` `ReviewStore.list`/`get`/`repos`, `src/web/history.ts` `registerHistoryPages` (`/app` tableau de bord, `/app/reviews` filtré par dépôt et statut, paginé par 50, `/app/reviews/:id` avec remarques triées par gravité). `tests/web-history.test.ts` : liste, filtres, pagination, détail, contenu échappé, 404. |
+| WEB-08 | `ReviewStore.usage` (par fournisseur, dépôt, mois ; coût connu et appels sans coût), page `/app/usage` (7, 30, 90 jours, tout). Les réponses aux mentions sont désormais tracées (migration 5, colonne `kind`) sans compter comme revue pour l'incrémental. Tests : agrégats, période, mention tracée et `lastReviewedSha` inchangé. |
+
+Suites de la revue CodeRabbit de la PR #12 (11 remarques, toutes corrigées) : jetons et coût enregistrés dès la réponse du modèle (`ReviewStore.recordUsage`), même si la publication GitHub échoue ; journaux sans chaîne de requête (`logRequest`, code et état OAuth exclus) ; budget distinct pour les retours OAuth ; GitHub injoignable → page 502 avec « Recommencer » ; `sessionTtlSeconds` (Max-Age entier) ; régénération des codes de secours et remplacement TOTP vérifient la session dans la transaction d'écriture ; `period` limité aux clés propres ; contraste des boutons en thème sombre ; branches séparées par des espaces (virgule permise dans un nom) ; saisie conservée après une erreur de validation ; test de rotation de session à la première inscription.
+
+### Lot « mode agent » (branche `feat/revue-agent`)
+| ID | Preuve |
+|---|---|
+| WEB-06 | `src/review/agent.ts` `AgentReviewer` (Claude Agent SDK, `tools: []`, serveur MCP en mémoire « repo » à trois outils, `allowedTools` limité à ces outils, `canUseTool` refuse tout le reste, environnement réduit à `PATH`, `HOME` et l'identifiant Claude), `src/review/repo-reader.ts` `RepoReader` (lecture de l'arbre du commit par l'API GitHub, chemins `..` refusés, budget de lecture), réglage `review_strategy` par dépôt (migration 6) et `REVIEW_STRATEGY` global, repli sur le mode simple si l'agent est indisponible ou échoue. `tests/review-agent.test.ts` : confinement (`../`, `/proc/self/environ`), plages et binaire, recherche, budget, options du SDK et refus de `Bash`/`Read`/`Write`/`WebFetch`, clé API à défaut de jeton, défaut simple, agent tracé à son nom, replis. **Partiel côté réel** : jamais lancé avec un vrai identifiant Claude (voir GAPS.md). |
+
+Suites de la revue CodeRabbit de la PR #13 (4 remarques, toutes corrigées) : recherche par expression régulière exécutée dans un worker arrêté après 2 s (`SEARCH_WORKER`, motif à retours arrière exponentiels sans blocage du serveur, test `(a+)+$`) ; contenu refusé s'il dépasse le budget de lecture restant, sans entrer dans le cache ; ligne seule plus longue que la limite tronquée, la reprise avance à la ligne suivante ; réponse de l'agent validée par `parseReviewOutput` avant de quitter le repli (texte non conforme → mode simple).
+
+Suites de la revue CodeRabbit de la PR #15 (jalon → dev, 14 remarques ; 13 corrigées, 1 reportée dans GAPS) : installation GitHub suspendue ou supprimée ignorée dans la liste des dépôts (test 403/502) ; identifiant du mode agent choisi selon `PROVIDER_ORDER` (`agentCredentials`, test) ; temps de téléchargement exclu du budget de recherche (test) ; l'agent n'a que 60 % du délai de revue (`AGENT_TIME_SHARE`), le mode simple garde le reste (test) ; tableau de bord et page Coûts parlent de « tentatives » et décrivent le coût estimé de l'abonnement ; cookie d'état OAuth conservé si le retour vient d'un autre onglet (test) ; cookie de session posé seulement après la transaction de promotion ; champ TOTP sans `pattern` (le serveur ignore les espaces) ; secret TOTP de première inscription propre à la session, compte sans facteur revérifié dans la transaction (test) ; script passkey : redirection vers la connexion si la session a expiré ; test du seuil MFA vérifiant chaque statut ; navigateur de test conforme à la RFC 6265 pour l'expiration des cookies.
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (58 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
-`npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
+`npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (1ef6bf8, après #16), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 137 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
+
+Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
 Voir [FEATURES.md](FEATURES.md).

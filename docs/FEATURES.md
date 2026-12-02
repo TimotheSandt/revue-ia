@@ -26,15 +26,15 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 ## M2 : site de configuration
 | ID | Fonctionnalité | Statut |
 |---|---|---|
-| WEB-01 | OAuth GitHub + liste de comptes autorisés | Absent |
-| WEB-02 | Sessions sécurisées, CSRF, limitation de débit | Absent |
-| WEB-03 | 2FA TOTP + codes de secours | Absent |
-| WEB-04 | 2FA passkeys WebAuthn | Absent |
-| WEB-05 | Gestion dépôts, auteurs, branches, langue, consignes | Absent |
-| WEB-06 | Mode de revue par dépôt (simple/agent) et publication (commentaires/changements) | Absent |
-| WEB-07 | Historique des revues | Absent |
-| WEB-08 | Coûts et usage par fournisseur | Absent |
-| WEB-09 | Clés fournisseurs : saisie, remplacement, jamais affichées | Absent |
+| WEB-01 | OAuth GitHub + liste de comptes autorisés | Fait |
+| WEB-02 | Sessions sécurisées, CSRF, limitation de débit | Fait |
+| WEB-03 | 2FA TOTP + codes de secours | Fait |
+| WEB-04 | 2FA passkeys WebAuthn | Fait |
+| WEB-05 | Gestion dépôts, auteurs, branches, langue, consignes | Fait |
+| WEB-06 | Mode de revue par dépôt (simple/agent) et publication (commentaires/changements) | Fait |
+| WEB-07 | Historique des revues | Fait |
+| WEB-08 | Coûts et usage par fournisseur | Fait |
+| WEB-09 | Clés fournisseurs : saisie, remplacement, jamais affichées | Fait |
 
 ## M3 : autres fournisseurs
 | ID | Fonctionnalité | Statut |

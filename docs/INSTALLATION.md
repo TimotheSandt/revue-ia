@@ -65,6 +65,7 @@ nano .env
 Reportez les deux valeurs générées, puis renseignez :
 - `DOMAIN` et `PUBLIC_URL` (`https://revuo.example.com`) ;
 - `ALLOWED_AUTHORS` : votre login GitHub (et ceux des collaborateurs dont les PR doivent être relues) ;
+- `WEB_ALLOWED_LOGINS` : les logins GitHub autorisés à se connecter au site de configuration (votre login) ;
 - au moins un fournisseur d'IA (section suivante).
 
 **Sauvegardez `MASTER_KEY` dans votre gestionnaire de mots de passe** : sans elle, les secrets en base sont perdus.
@@ -72,6 +73,7 @@ Reportez les deux valeurs générées, puis renseignez :
 ### Fournisseur d'IA : Claude
 - **Abonnement Claude** : sur votre PC, avec Claude Code installé, lancez `claude setup-token` et copiez le jeton dans `CLAUDE_CODE_OAUTH_TOKEN`. Les revues consomment le quota de votre abonnement. Vérifiez que les conditions d'utilisation d'Anthropic autorisent cet usage automatisé pour votre cas.
 - **Clé API** : créez une clé sur console.anthropic.com et copiez-la dans `ANTHROPIC_API_KEY` (facturation à l'usage).
+- Les clés peuvent aussi être saisies plus tard sur le site (page **Fournisseurs**) : elles sont chiffrées en base et remplacent celles de `.env`.
 - Avec les deux, `PROVIDER_ORDER` fixe l'ordre : si le premier échoue (quota, panne), le suivant prend le relais.
 
 ## 7. Démarrer
@@ -90,9 +92,23 @@ Au premier appel, Caddy obtient le certificat HTTPS (quelques secondes). Si le c
 4. Installez l'app sur **les dépôts choisis** (« Only select repositories »).
 5. Retirez `SETUP_TOKEN` de `.env` et lancez `docker compose up -d` : la page `/setup` est alors désactivée.
 
+Si votre app a été créée avant le jalon 2, ajoutez à la main l'URL de connexion : GitHub > Settings > Developer settings > GitHub Apps > votre app > **Callback URL** : `https://revuo.example.com/auth/github/callback`. Les apps créées depuis contiennent déjà cette URL.
+
 Permissions demandées (minimales) : Metadata (lecture), Contents (lecture), Pull requests (écriture), Issues (écriture, pour répondre aux mentions). Événements : pull_request, issue_comment, pull_request_review_comment.
 
-## 9. Vérifier de bout en bout
+## 9. Se connecter au site
+1. Ouvrez `https://revuo.example.com/login` et cliquez sur **Se connecter avec GitHub**.
+2. Première connexion : scannez le QR code avec une application TOTP (Aegis, 2FAS, 1Password…) et saisissez le code. **Notez les 10 codes de secours** affichés une seule fois.
+3. Page **Dépôts** : réglages propres à chaque dépôt (activer ou non, auteurs autorisés, branches, langue, consignes, publication). Un champ vide reprend la valeur de `.env`.
+4. Page **Fournisseurs** : clés d'IA, jamais réaffichées.
+5. Page **Sécurité** : ajoutez une passkey (Touch ID, Windows Hello, YubiKey) pour vous connecter sans code.
+
+Le second facteur est obligatoire : aucune page de configuration n'est accessible sans lui. En cas de perte de tous les facteurs (application TOTP, passkeys et codes de secours), effacez-les depuis le serveur puis réinscrivez-vous :
+```bash
+docker compose exec app node dist/cli/reset-mfa.js VOTRE_LOGIN
+```
+
+## 10. Vérifier de bout en bout
 1. Dans un dépôt où l'app est installée, ouvrez une PR de test avec une modification de code.
 2. Dans les 1 à 3 minutes, l'app publie une revue (résumé, commentaires de ligne). Suivez avec `docker compose logs -f app` : « revue publiée ».
 3. Poussez un nouveau commit : revue incrémentale.
@@ -118,9 +134,14 @@ Restaurer : `docker compose down`, remplacer `/data/revuo.sqlite` dans le volume
 | Aucune revue, log « auteur non autorisé » | Ajoutez le login dans `ALLOWED_AUTHORS`, `docker compose up -d` |
 | Log « Aucun fournisseur d'IA configuré » | Renseignez `CLAUDE_CODE_OAUTH_TOKEN` ou `ANTHROPIC_API_KEY` |
 | Revue échoue avec le jeton d'abonnement | Jeton expiré ou quota atteint : régénérez-le ou ajoutez la clé API en repli |
+| Connexion au site : « Ce compte GitHub n'est pas autorisé » | Ajoutez le login dans `WEB_ALLOWED_LOGINS`, `docker compose up -d` |
+| GitHub affiche « redirect_uri is not associated » | Ajoutez la Callback URL de l'étape 8 dans les réglages de l'app |
+| Second facteur perdu | `docker compose exec app node dist/cli/reset-mfa.js VOTRE_LOGIN` |
 | Pas de HTTPS | DNS non propagé, ports 80/443 fermés, ou Cloudflare en mode proxy |
 
 ## Sécurité
 - Aucun secret dans les dépôts surveillés : tout est dans `deploy/.env` (droits 600) et la base chiffrée (AES-256-GCM).
+- Site : connexion GitHub réservée à `WEB_ALLOWED_LOGINS`, second facteur obligatoire (TOTP ou passkey), sessions de `SESSION_TTL_HOURS` heures (12 par défaut) dont seule l'empreinte est en base, jetons CSRF, limitation des tentatives (20 par IP et 10 par compte par quart d'heure ; l'adresse client n'est lue dans `X-Forwarded-For` qu'à travers les proxys listés dans `TRUST_PROXY`, par défaut adresses locales et privées : si un autre proxy public précède Caddy, ajoutez son adresse), CSP stricte.
+- La toute première inscription TOTP se fait juste après la connexion GitHub : faites-la vous-même dès l'installation, sinon quiconque prendrait votre compte GitHub pourrait inscrire son propre facteur.
 - Le contenu des PR est traité comme une donnée non fiable par le prompt, et le modèle n'a accès à aucun outil.
 - Ne relisez que des auteurs de confiance : `ALLOWED_AUTHORS` existe pour cela.

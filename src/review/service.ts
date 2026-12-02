@@ -1,11 +1,14 @@
 import type { Env } from "../config/env.js";
 import { GitHubError, type InstallationApi } from "../github/app.js";
 import { completeWithFallback, type Provider } from "../providers/index.js";
+import type { AgentReviewer } from "./agent.js";
 import { gatherContext } from "./context.js";
 import { questionPrompt, questionSystemPrompt, systemPrompt, userPrompt } from "./prompt.js";
 import { planPublication } from "./publish.js";
 import { KeyedQueue } from "./queue.js";
+import { RepoReader } from "./repo-reader.js";
 import { parseReviewOutput } from "./schema.js";
+import { globalSettings, type RepoSettings } from "./settings.js";
 import type { ReviewStore } from "./store.js";
 
 export interface Logger {
@@ -23,6 +26,10 @@ export interface ServiceDeps {
   botSlug: () => string | undefined;
   log: Logger;
   queue?: KeyedQueue;
+  /** Réglages effectifs d'un dépôt (site) ; par défaut, les valeurs de l'environnement. */
+  settings?: (repo: string) => RepoSettings;
+  /** Relecteur du mode agent ; undefined si aucun identifiant Claude n'est disponible. */
+  agent?: () => Pick<AgentReviewer, "review"> | undefined;
 }
 
 interface PullRequestPayload {
@@ -44,6 +51,9 @@ interface CommentPayload {
 const REVIEW_ACTIONS = new Set(["opened", "synchronize", "reopened", "ready_for_review"]);
 const REVIEW_WORDS = /^(review|relis|relire|relecture|revue|re-?review)\b/i;
 
+/** Part du délai de revue accordée au mode agent avant le repli sur le mode simple. */
+export const AGENT_TIME_SHARE = 0.6;
+
 export class ReviewService {
   private readonly queue: KeyedQueue;
 
@@ -55,13 +65,16 @@ export class ReviewService {
     return this.d.env.APP_NAME;
   }
 
-  private isAllowed(login: string): boolean {
-    return this.d.env.ALLOWED_AUTHORS.includes(login.toLowerCase());
+  private settings(repo: string): RepoSettings {
+    return this.d.settings ? this.d.settings(repo) : globalSettings(this.d.env);
   }
 
-  private branchAllowed(branch: string): boolean {
-    const t = this.d.env.TARGET_BRANCHES;
-    return t.includes("*") || t.includes(branch);
+  private isAllowed(login: string, s: RepoSettings): boolean {
+    return s.allowedAuthors.includes(login.toLowerCase());
+  }
+
+  private branchAllowed(branch: string, s: RepoSettings): boolean {
+    return s.targetBranches.includes("*") || s.targetBranches.includes(branch);
   }
 
   /** Point d'entrée des webhooks. Retourne quand le traitement est terminé. */
@@ -81,10 +94,12 @@ export class ReviewService {
     const pr = p.pull_request;
     const repo = p.repository.full_name;
     const skip = (reason: string) => this.d.log.info({ repo, pr: pr.number, reason }, "PR ignorée");
+    const s = this.settings(repo);
+    if (!s.enabled) return skip("dépôt désactivé");
     if (pr.draft) return skip("brouillon");
     if (pr.user.type === "Bot") return skip("auteur bot");
-    if (!this.isAllowed(pr.user.login)) return skip(`auteur non autorisé (${pr.user.login})`);
-    if (!this.branchAllowed(pr.base.ref)) return skip(`branche cible ${pr.base.ref}`);
+    if (!this.isAllowed(pr.user.login, s)) return skip(`auteur non autorisé (${pr.user.login})`);
+    if (!this.branchAllowed(pr.base.ref, s)) return skip(`branche cible ${pr.base.ref}`);
     await this.queue.enqueue(`${repo}#${pr.number}`, () =>
       this.reviewPull(p.installation!.id, repo, pr.number, "pull_request:" + p.action, false),
     );
@@ -99,13 +114,16 @@ export class ReviewService {
     const mention = new RegExp(`(^|[^\\w@])@${slug.replace(/[^\w-]/g, "")}(\\[bot\\])?\\b`, "i");
     if (!mention.test(p.comment.body)) return;
     const repo = p.repository.full_name;
-    if (!this.isAllowed(p.comment.user.login)) {
+    const s = this.settings(repo);
+    if (!s.enabled) return;
+    if (!this.isAllowed(p.comment.user.login, s)) {
       this.d.log.info({ repo, user: p.comment.user.login }, "mention d'un utilisateur non autorisé ignorée");
       return;
     }
     const text = p.comment.body.replace(mention, " ").trim();
     const installationId = p.installation.id;
     await this.queue.enqueue(`${repo}#${number}`, async () => {
+      if (!this.settings(repo).enabled) return; // désactivé pendant l'attente
       const api = await this.d.getApi(installationId);
       await api.reactToComment(repo, p.comment.id, "eyes").catch(() => undefined);
       try {
@@ -125,6 +143,11 @@ export class ReviewService {
 
   /** Revue complète ou incrémentale d'une PR, puis publication. */
   async reviewPull(installationId: number, repo: string, number: number, trigger: string, force: boolean): Promise<void> {
+    // Le dépôt a pu être désactivé pendant l'attente dans la file : rien n'est appelé ni publié.
+    if (!this.settings(repo).enabled) {
+      this.d.log.info({ repo, number }, "dépôt désactivé depuis la mise en file, revue abandonnée");
+      return;
+    }
     const api = await this.d.getApi(installationId);
     const pr = await api.getPull(repo, number);
     const sha = pr.head.sha;
@@ -136,17 +159,28 @@ export class ReviewService {
     try {
       const since = this.d.store.lastReviewedSha(repo, number);
       const ctx = await gatherContext(api, repo, number, { since, pr });
-      const opts = { language: this.d.env.REVIEW_LANGUAGE, instructions: this.d.env.REVIEW_INSTRUCTIONS, botName: this.botName };
-      const res = await completeWithFallback(this.d.providers(), {
+      const s = this.settings(repo);
+      const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
+      const request = {
         system: systemPrompt(opts),
         user: userPrompt(ctx, this.d.store.previousFindings(repo, number)),
         maxTokens: 8000,
         signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
-      });
-      for (const f of res.failures) this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
+      };
+      // L'agent n'a que 60 % du délai : un agent trop lent laisse le temps au mode simple.
+      const agentSignal = AbortSignal.any([request.signal, AbortSignal.timeout(Math.floor(this.d.env.REVIEW_TIMEOUT_MS * AGENT_TIME_SHARE))]);
+      const viaAgent =
+        s.reviewStrategy === "agent" ? await this.agentReview(api, repo, number, sha, { ...request, signal: agentSignal }, request.signal) : undefined;
+      const res = viaAgent ?? (await completeWithFallback(this.d.providers(), request));
+      if (!viaAgent) {
+        for (const f of (res as Awaited<ReturnType<typeof completeWithFallback>>).failures) {
+          this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
+        }
+      }
+      this.d.store.recordUsage(reviewId, { provider: res.providerId, model: res.model, usage: res.usage });
       const out = parseReviewOutput(res.text);
       const plan = planPublication(out, ctx.diff, {
-        mode: this.d.env.REVIEW_MODE,
+        mode: s.publishMode,
         sha,
         model: res.model,
         provider: res.providerId,
@@ -162,6 +196,31 @@ export class ReviewService {
     } catch (e) {
       this.d.store.fail(reviewId, e instanceof Error ? e.message : String(e));
       throw e;
+    }
+  }
+
+  /** Mode agent ; undefined (repli sur le mode simple) si indisponible ou en échec. */
+  private async agentReview(
+    api: InstallationApi,
+    repo: string,
+    number: number,
+    sha: string,
+    req: { system: string; user: string; signal: AbortSignal },
+    overall: AbortSignal,
+  ) {
+    const agent = this.d.agent?.();
+    if (!agent) {
+      this.d.log.warn({ repo, number }, "mode agent demandé sans identifiant Claude : mode simple");
+      return undefined;
+    }
+    try {
+      const res = await agent.review({ system: req.system, user: req.user, reader: new RepoReader(api, repo, sha), signal: req.signal });
+      parseReviewOutput(res.text); // une réponse non conforme passe aussi au mode simple
+      return res;
+    } catch (e) {
+      if (overall.aborted) throw e; // délai global écoulé : plus de temps pour le mode simple
+      this.d.log.warn({ repo, number, err: e instanceof Error ? e.message : e }, "mode agent en échec : repli sur le mode simple");
+      return undefined;
     }
   }
 
@@ -185,13 +244,23 @@ export class ReviewService {
 
   private async answer(api: InstallationApi, repo: string, number: number, question: string): Promise<void> {
     const ctx = await gatherContext(api, repo, number);
-    const opts = { language: this.d.env.REVIEW_LANGUAGE, instructions: this.d.env.REVIEW_INSTRUCTIONS, botName: this.botName };
-    const res = await completeWithFallback(this.d.providers(), {
-      system: questionSystemPrompt(opts),
-      user: questionPrompt(ctx, question),
-      maxTokens: 4000,
-      signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
-    });
-    await api.createIssueComment(repo, number, `${res.text.trim()}\n\n<sub>${res.providerId} · ${res.model}</sub>`);
+    const s = this.settings(repo);
+    const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
+    // Les réponses aux mentions sont tracées aussi : elles consomment le fournisseur (coûts, WEB-08).
+    const id = this.d.store.begin(repo, number, ctx.pr.head.sha, "mention:question", true, "question")!;
+    try {
+      const res = await completeWithFallback(this.d.providers(), {
+        system: questionSystemPrompt(opts),
+        user: questionPrompt(ctx, question),
+        maxTokens: 4000,
+        signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
+      });
+      this.d.store.recordUsage(id, { provider: res.providerId, model: res.model, usage: res.usage });
+      await api.createIssueComment(repo, number, `${res.text.trim()}\n\n<sub>${res.providerId} · ${res.model}</sub>`);
+      this.d.store.finish(id, { provider: res.providerId, model: res.model, usage: res.usage, summary: `Question : ${question.slice(0, 300)}` });
+    } catch (e) {
+      this.d.store.fail(id, e instanceof Error ? e.message : String(e));
+      throw e;
+    }
   }
 }
