@@ -62,8 +62,14 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-06 | **Partiel** : mode de publication par dépôt (commentaires seulement / peut demander des changements) prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Le mode de revue « agent » n'est pas encore fait (voir GAPS.md). |
 | WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
 
+### Lot « historique et coûts » (branche `feat/web-historique`)
+| ID | Preuve |
+|---|---|
+| WEB-07 | `src/review/store.ts` `ReviewStore.list`/`get`/`repos`, `src/web/history.ts` `registerHistoryPages` (`/app` tableau de bord, `/app/reviews` filtré par dépôt et statut, paginé par 50, `/app/reviews/:id` avec remarques triées par gravité). `tests/web-history.test.ts` : liste, filtres, pagination, détail, contenu échappé, 404. |
+| WEB-08 | `ReviewStore.usage` (par fournisseur, dépôt, mois ; coût connu et appels sans coût), page `/app/usage` (7, 30, 90 jours, tout). Les réponses aux mentions sont désormais tracées (migration 5, colonne `kind`) sans compter comme revue pour l'incrémental. Tests : agrégats, période, mention tracée et `lastReviewedSha` inchangé. |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (99 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (106 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités

@@ -1,0 +1,133 @@
+import type { FastifyInstance } from "fastify";
+import { ReviewStore, type ReviewRow, type UsageRow } from "../review/store.js";
+import { esc } from "./html.js";
+import type { AuthedRequest, WebContext } from "./index.js";
+
+const PAGE = 50;
+const STATUS_LABEL: Record<string, string> = { done: '<span class="ok">publiée</span>', failed: '<span class="error">échec</span>', running: '<span class="muted">en cours</span>' };
+const n = (x: number | null | undefined) => (x ?? 0).toLocaleString("fr-FR");
+const usd = (x: number | null | undefined) => (x === null || x === undefined ? "—" : `${x.toFixed(x < 1 ? 4 : 2)} $`);
+const sqlDate = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+
+function reviewTable(rows: ReviewRow[]): string {
+  if (!rows.length) return `<p class="muted">Aucune revue pour l'instant.</p>`;
+  return (
+    `<table><thead><tr><th>Date (UTC)</th><th>Dépôt</th><th>PR</th><th>Type</th><th>Statut</th><th>Fournisseur</th><th class="num">Coût</th></tr></thead><tbody>` +
+    rows
+      .map(
+        (r) =>
+          `<tr><td><a href="/app/reviews/${r.id}">${esc(r.startedAt.slice(0, 16))}</a></td><td>${esc(r.repo)}</td>` +
+          `<td><a href="https://github.com/${esc(r.repo)}/pull/${r.prNumber}">#${r.prNumber}</a></td>` +
+          `<td>${r.kind === "question" ? "question" : "revue"}</td><td>${STATUS_LABEL[r.status] ?? esc(r.status)}</td>` +
+          `<td>${esc(r.provider ?? "")}</td><td class="num">${usd(r.costUsd)}</td></tr>`,
+      )
+      .join("") +
+    `</tbody></table>`
+  );
+}
+
+function usageTable(title: string, rows: UsageRow[]): string {
+  if (!rows.length) return `<h2>${esc(title)}</h2><p class="muted">Aucune donnée sur la période.</p>`;
+  const tot = rows.reduce(
+    (a, r) => ({ calls: a.calls + r.calls, failed: a.failed + r.failed, inp: a.inp + r.inputTokens, out: a.out + r.outputTokens, cost: a.cost + r.cost, unk: a.unk + r.unknownCost }),
+    { calls: 0, failed: 0, inp: 0, out: 0, cost: 0, unk: 0 },
+  );
+  const line = (k: string, r: { calls: number; failed: number; inp: number; out: number; cost: number; unk: number }, strong = false) => {
+    const td = (s: string, num = false) => `<td${num ? ' class="num"' : ""}>${strong ? `<strong>${s}</strong>` : s}</td>`;
+    return `<tr>${td(k)}${td(n(r.calls), true)}${td(n(r.failed), true)}${td(n(r.inp), true)}${td(n(r.out), true)}${td(usd(r.cost), true)}${td(r.unk ? n(r.unk) : "", true)}</tr>`;
+  };
+  return (
+    `<h2>${esc(title)}</h2><table><thead><tr><th></th><th class="num">Appels</th><th class="num">Échecs</th><th class="num">Jetons entrée</th>` +
+    `<th class="num">Jetons sortie</th><th class="num">Coût connu</th><th class="num">Sans coût</th></tr></thead><tbody>` +
+    rows.map((r) => line(esc(r.key), { calls: r.calls, failed: r.failed, inp: r.inputTokens, out: r.outputTokens, cost: r.cost, unk: r.unknownCost })).join("") +
+    (rows.length > 1 ? line("Total", tot, true) : "") +
+    `</tbody></table>`
+  );
+}
+
+/** WEB-07 historique des revues, WEB-08 coûts et usage, tableau de bord. */
+export function registerHistoryPages(app: FastifyInstance, ctx: WebContext): void {
+  const { deps, render } = ctx;
+  const store = new ReviewStore(deps.db);
+  const now = deps.now ?? Date.now;
+
+  app.get("/app", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const s = (req as AuthedRequest).session;
+    const week = store.usage("provider", sqlDate(now() - 7 * 86_400_000));
+    const month = store.usage("provider", sqlDate(now() - 30 * 86_400_000));
+    const sum = (rows: UsageRow[], k: "calls" | "failed" | "cost") => rows.reduce((a, r) => a + r[k], 0);
+    const recent = store.list({ limit: 10, offset: 0 }).rows;
+    const body =
+      `<p>Connecté en tant que <strong>${esc(s.login)}</strong>.</p>` +
+      `<div class="card"><p>7 derniers jours : <strong>${n(sum(week, "calls"))}</strong> appel(s) d'IA, ` +
+      `<strong>${n(sum(week, "failed"))}</strong> échec(s).<br>30 derniers jours : coût connu <strong>${usd(sum(month, "cost"))}</strong> ` +
+      `(<a href="/app/usage">détail</a>).</p></div>` +
+      `<h2>Dernières revues</h2>${reviewTable(recent)}<p><a href="/app/reviews">Tout l'historique</a></p>`;
+    return render(reply, "Tableau de bord", body, req);
+  });
+
+  app.get("/app/reviews", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const q = req.query as { repo?: string; status?: string; page?: string };
+    const repo = typeof q.repo === "string" && q.repo.length <= 140 ? q.repo : "";
+    const status = q.status === "done" || q.status === "failed" || q.status === "running" ? q.status : "";
+    const page = Math.max(1, Math.min(10_000, Number.parseInt(q.page ?? "1", 10) || 1));
+    const { rows, total } = store.list({ repo: repo || undefined, status: status || undefined, limit: PAGE, offset: (page - 1) * PAGE });
+    const opt = (v: string, label: string, cur: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
+    const qs = (p: number) => `?${new URLSearchParams({ ...(repo ? { repo } : {}), ...(status ? { status } : {}), page: String(p) })}`;
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    const body =
+      `<form method="get" action="/app/reviews"><label for="repo">Dépôt</label><select id="repo" name="repo">${opt("", "Tous", repo)}` +
+      store.repos().map((r) => opt(r, r, repo)).join("") +
+      `</select> <label for="status">Statut</label><select id="status" name="status">${opt("", "Tous", status)}${opt("done", "Publiée", status)}${opt("failed", "Échec", status)}${opt("running", "En cours", status)}</select> ` +
+      `<button type="submit" class="secondary">Filtrer</button></form>` +
+      `<p class="muted">${n(total)} résultat(s), page ${page} / ${pages}</p>` +
+      reviewTable(rows) +
+      `<p>${page > 1 ? `<a href="/app/reviews${qs(page - 1)}">← Plus récentes</a> ` : ""}${page < pages ? `<a href="/app/reviews${qs(page + 1)}">Plus anciennes →</a>` : ""}</p>`;
+    return render(reply, "Historique des revues", body, req);
+  });
+
+  app.get("/app/reviews/:id", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const r = Number.isSafeInteger(id) && id > 0 ? store.get(id) : undefined;
+    if (!r) return render(reply, "Revue introuvable", `<p><a href="/app/reviews">← Historique</a></p>`, req, { status: 404 });
+    const sev: Record<string, number> = { critical: 0, major: 1, minor: 2, nit: 3 };
+    const findings = [...r.findings].sort((a, b) => (sev[a.severity] ?? 9) - (sev[b.severity] ?? 9));
+    const body =
+      `<p><a href="/app/reviews">← Historique</a> · <a href="https://github.com/${esc(r.repo)}/pull/${r.prNumber}">${esc(r.repo)} #${r.prNumber} sur GitHub</a></p>` +
+      `<table><tr><th>Type</th><td>${r.kind === "question" ? "réponse à une mention" : "revue"} (${esc(r.trigger)})</td></tr>` +
+      `<tr><th>Statut</th><td>${STATUS_LABEL[r.status] ?? esc(r.status)}</td></tr>` +
+      `<tr><th>Commit</th><td><code>${esc(r.headSha.slice(0, 12))}</code></td></tr>` +
+      `<tr><th>Début / fin (UTC)</th><td>${esc(r.startedAt)} / ${esc(r.finishedAt ?? "—")}</td></tr>` +
+      `<tr><th>Fournisseur</th><td>${esc(r.provider ?? "—")} · ${esc(r.model ?? "")}</td></tr>` +
+      `<tr><th>Jetons</th><td>${n(r.inputTokens)} en entrée, ${n(r.outputTokens)} en sortie</td></tr>` +
+      `<tr><th>Coût</th><td>${usd(r.costUsd)}</td></tr></table>` +
+      (r.error ? `<h2>Erreur</h2><pre class="error">${esc(r.error)}</pre>` : "") +
+      (r.summary ? `<h2>Résumé</h2><pre>${esc(r.summary)}</pre>` : "") +
+      (findings.length
+        ? `<h2>Remarques (${findings.length})</h2><table><thead><tr><th>Gravité</th><th>Emplacement</th><th>Titre</th><th>Placée</th></tr></thead><tbody>` +
+          findings
+            .map((f) => `<tr><td>${esc(f.severity)}</td><td><code>${esc(f.path)}:${f.line}</code></td><td>${esc(f.title)}</td><td>${f.placed ? "sur la ligne" : "dans le résumé"}</td></tr>`)
+            .join("") +
+          `</tbody></table>`
+        : "");
+    return render(reply, `Revue #${r.id}`, body, req);
+  });
+
+  const PERIODS: Record<string, [string, number | undefined]> = { "7": ["7 jours", 7], "30": ["30 jours", 30], "90": ["90 jours", 90], all: ["Tout", undefined] };
+
+  app.get("/app/usage", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const p = (req.query as { period?: string }).period ?? "30";
+    const [label, days] = PERIODS[p] ?? PERIODS["30"]!;
+    const since = days === undefined ? undefined : sqlDate(now() - days * 86_400_000);
+    const links = Object.entries(PERIODS)
+      .map(([k, [l]]) => (l === label ? `<strong>${esc(l)}</strong>` : `<a href="/app/usage?period=${k}">${esc(l)}</a>`))
+      .join(" · ");
+    const body =
+      `<p>Période : ${links}</p>` +
+      `<p class="muted">Coût connu : calculé par le fournisseur (clé API avec tarifs renseignés). « Sans coût » : appels réussis dont le coût n'est pas connu (abonnement Claude, tarifs absents).</p>` +
+      usageTable("Par fournisseur", store.usage("provider", since)) +
+      usageTable("Par dépôt", store.usage("repo", since)) +
+      usageTable("Par mois", store.usage("month", since));
+    return render(reply, "Coûts et usage", body, req);
+  });
+}

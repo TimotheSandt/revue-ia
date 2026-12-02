@@ -211,10 +211,5 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     cookieOpts,
   };
 
-  app.get("/app", { preHandler: ctx.requireAuth }, async (req, reply) => {
-    const s = (req as AuthedRequest).session;
-    return render(reply, "Tableau de bord", `<p>Connecté en tant que <strong>${esc(s.login)}</strong>.</p>`, req);
-  });
-
   return ctx;
 }

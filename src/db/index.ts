@@ -82,6 +82,9 @@ const MIGRATIONS: string[] = [
      publish_mode TEXT,
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    )`,
+  // kind : 'review' (revue publiée) ou 'question' (réponse à une mention), pour le suivi des coûts.
+  `ALTER TABLE reviews ADD COLUMN kind TEXT NOT NULL DEFAULT 'review';
+   CREATE INDEX idx_reviews_started ON reviews(started_at)`,
 ];
 
 export function openDb(path: string): DatabaseSync {

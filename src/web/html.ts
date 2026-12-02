@@ -13,6 +13,8 @@ export const csrfField = (csrf: string) => `<input type="hidden" name="_csrf" va
 const NAV: [string, string][] = [
   ["/app", "Tableau de bord"],
   ["/app/repos", "Dépôts"],
+  ["/app/reviews", "Historique"],
+  ["/app/usage", "Coûts"],
   ["/app/providers", "Fournisseurs"],
   ["/app/security", "Sécurité"],
 ];
