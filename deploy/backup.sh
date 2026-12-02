@@ -7,14 +7,15 @@ mkdir -p backups
 # Une seule sauvegarde à la fois (cron et lancement manuel partagent /data/backup.sqlite).
 exec 9>backups/.backup.lock
 flock -n 9 || { echo "Une autre sauvegarde est en cours." >&2; exit 1; }
-docker compose exec -T app node -e "
+# Durée maximale par commande Docker : une commande bloquée ne doit pas garder le verrou indéfiniment.
+timeout 600 docker compose exec -T app node -e "
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 try { fs.unlinkSync('/data/backup.sqlite'); } catch {}
 new DatabaseSync('/data/revuo.sqlite').exec(\"VACUUM INTO '/data/backup.sqlite'\");
 "
 out="backups/revuo-$(date +%Y%m%d-%H%M%S).sqlite"
-docker compose cp app:/data/backup.sqlite "$out"
+timeout 600 docker compose cp app:/data/backup.sqlite "$out"
 chmod 600 "$out"
 # Garde les 14 dernières sauvegardes
 ls -1t backups/revuo-*.sqlite | tail -n +15 | xargs -r rm --
