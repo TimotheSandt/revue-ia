@@ -106,8 +106,38 @@ export class MfaStore {
       .run(p.credentialId, login, Buffer.from(p.publicKey).toString("base64url"), p.counter, JSON.stringify(p.transports), p.name.slice(0, 60), this.now());
   }
 
-  touchPasskey(credentialId: string, counter: number): void {
-    this.db.prepare("UPDATE mfa_passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ?").run(counter, this.now(), credentialId);
+  /**
+   * Met à jour le compteur sans jamais le faire reculer (deux connexions simultanées).
+   * false si la passkey n'existe plus ou si le compteur n'avance pas (0 → 0 accepté : authentificateurs sans compteur).
+   */
+  touchPasskey(credentialId: string, counter: number): boolean {
+    const r = this.db
+      .prepare("UPDATE mfa_passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ? AND (counter < ? OR (counter = 0 AND ? = 0))")
+      .run(counter, this.now(), credentialId, counter, counter);
+    return Number(r.changes) > 0;
+  }
+
+  /** Remplace le secret TOTP par un secret déjà vérifié, en une écriture. */
+  replaceTotp(login: string, secret: string, step: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO mfa_totp (login, secret_encrypted, confirmed, last_step) VALUES (?, ?, 1, ?)
+         ON CONFLICT(login) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, confirmed = 1, last_step = excluded.last_step`,
+      )
+      .run(login, encrypt(secret, this.masterKey), step);
+  }
+
+  /** Exécute `fn` dans une transaction immédiate (verrou d'écriture pris d'emblée, y compris face au CLI). */
+  tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   deletePasskey(login: string, credentialId: string): boolean {
@@ -119,11 +149,13 @@ export class MfaStore {
     return this.totp(login)?.confirmed === true || this.passkeys(login).length > 0;
   }
 
-  /** Efface tous les facteurs d'un compte (procédure de récupération). */
-  resetAll(login: string): void {
-    this.db.prepare("DELETE FROM mfa_totp WHERE login = ?").run(login);
-    this.db.prepare("DELETE FROM mfa_backup_codes WHERE login = ?").run(login);
-    this.db.prepare("DELETE FROM mfa_passkeys WHERE login = ?").run(login);
-    this.db.prepare("DELETE FROM sessions WHERE login = ?").run(login);
+  /** Efface tous les facteurs et sessions d'un compte (procédure de récupération) ; retourne le nombre de lignes supprimées. */
+  resetAll(login: string): number {
+    return this.tx(() =>
+      ["mfa_totp", "mfa_backup_codes", "mfa_passkeys", "sessions"].reduce(
+        (n, t) => n + Number(this.db.prepare(`DELETE FROM ${t} WHERE login = ?`).run(login).changes),
+        0,
+      ),
+    );
   }
 }
