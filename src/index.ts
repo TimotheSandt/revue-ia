@@ -6,6 +6,7 @@ import { agentCredentials, buildProviders } from "./providers/index.js";
 import { ReviewService } from "./review/service.js";
 import { AgentReviewer } from "./review/agent.js";
 import { RepoSettingsStore } from "./review/settings.js";
+import { OwnershipStore } from "./accounts/ownership.js";
 import { ReviewStore } from "./review/store.js";
 import { buildServer } from "./server.js";
 import { providerKeysFrom } from "./web/providers.js";
@@ -45,6 +46,7 @@ holder.service = new ReviewService({
     return new AgentReviewer({ ...creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
   },
   getApi: async (id) => getClient().forInstallation(id),
+  ownership: new OwnershipStore(db),
   botSlug: () => secrets.get("github_app_slug"),
   log: app.log,
 });

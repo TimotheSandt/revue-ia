@@ -50,7 +50,7 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | ID | Fonctionnalité | Statut |
 |---|---|---|
 | USR-01 | Comptes du site : inscription GitHub, `SIGNUP_MODE` (closed, approval, open), validation et suspension par un administrateur, `ADMIN_LOGINS` | Fait |
-| USR-02 | Dépôts rattachés au compte qui a installé l'app ; chaque compte ne voit que ses dépôts, son historique et ses coûts | Absent |
+| USR-02 | Dépôts rattachés au compte qui a installé l'app ; chaque compte ne voit que ses dépôts, son historique et ses coûts | Fait |
 | USR-03 | Identifiants d'IA propres à chaque compte, utilisés pour les revues de ses dépôts | Absent |
 | USR-04 | Partage d'identifiants vers des comptes choisis, limites mensuelles pour soi et par partage | Absent |
 | USR-05 | Auteurs autorisés gérés sur le site (par compte, surcharge par dépôt) | Absent |

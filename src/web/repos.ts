@@ -66,7 +66,7 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
   const g = () => globalSettings(deps.env);
 
   app.get("/app/repos", { preHandler: ctx.requireAuth }, async (req, reply) => {
-    let installed: { fullName: string; private: boolean }[] = [];
+    let installed: { fullName: string; private: boolean; installationId?: number }[] = [];
     let warning = "";
     if (deps.listRepos) {
       try {
@@ -76,7 +76,10 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
         warning = `<p class="error">Impossible de lister les dépôts de l'app GitHub (app non créée ou GitHub injoignable).</p>`;
       }
     }
-    const saved = store.all();
+    // Installations vues ici sans webhook (app installée avant les comptes) : rattachées par le nom du compte.
+    for (const r of installed) if (r.installationId !== undefined && !ctx.ownership.get(r.installationId)) ctx.ownership.record(r.installationId, r.fullName.split("/")[0]!);
+    installed = installed.filter((r) => ctx.canSeeRepo(req, r.fullName));
+    const saved = new Map([...store.all()].filter(([k]) => ctx.canSeeRepo(req, k)));
     const names = new Map<string, { fullName: string; installed: boolean; private: boolean }>();
     for (const r of installed) names.set(r.fullName.toLowerCase(), { fullName: r.fullName, installed: true, private: r.private });
     for (const k of saved.keys()) if (!names.has(k)) names.set(k, { fullName: k, installed: false, private: false });
@@ -168,13 +171,13 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
 
   app.get("/app/repos/:owner/:name", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const repo = repoOf(req);
-    if (!repo) return reply.code(404).send();
+    if (!repo || !ctx.canSeeRepo(req, repo)) return reply.code(404).send();
     return editPage(req, reply, repo, store.get(repo));
   });
 
   app.post("/app/repos/:owner/:name", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const repo = repoOf(req);
-    if (!repo) return reply.code(404).send();
+    if (!repo || !ctx.canSeeRepo(req, repo)) return reply.code(404).send();
     const body = req.body as Record<string, unknown>;
     const { overrides, errors } = parseRepoForm(body);
     if (!overrides) return editPage(req, reply, repo, store.get(repo), `<p class="error">${errors.map(esc).join("<br>")}</p>`, 400, body);
@@ -189,7 +192,7 @@ export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSe
 
   app.post("/app/repos/:owner/:name/reset", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const repo = repoOf(req);
-    if (!repo) return reply.code(404).send();
+    if (!repo || !ctx.canSeeRepo(req, repo)) return reply.code(404).send();
     store.reset(repo);
     return reply.redirect(`/app/repos/${repo}`);
   });

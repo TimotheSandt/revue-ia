@@ -66,9 +66,47 @@ export function registerAdminPages(app: FastifyInstance, ctx: WebContext): void 
       `<p>Inscription (<code>SIGNUP_MODE=${esc(mode)}</code>) : ${modeText}.</p>` +
       (rows
         ? `<table><thead><tr><th>Compte</th><th>Rôle</th><th>État</th><th>Créé le (UTC)</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`
-        : `<p class="muted">Aucun compte.</p>`)
+        : `<p class="muted">Aucun compte.</p>`) +
+      installations(csrf)
     );
   };
+
+  /** USR-02 : propriétaire de chaque installation de l'app. */
+  const installations = (csrf: string) => {
+    const all = ctx.ownership.list();
+    if (!all.length) return "";
+    const active = users.list().filter((u) => u.status === "active" && !users.envOrphan(u));
+    const rows = all
+      .map((i) => {
+        const opts =
+          `<option value="">Instance (administrateurs)</option>` +
+          active.map((u) => `<option value="${u.id}"${u.id === i.ownerId ? " selected" : ""}>${esc(u.login)}</option>`).join("");
+        return (
+          `<tr><td><a href="https://github.com/${esc(i.accountLogin)}">${esc(i.accountLogin)}</a></td><td>` +
+          `<form method="post" action="/app/admin/installations/${i.id}" class="inline">${csrfField(csrf)}` +
+          `<select name="owner" aria-label="Propriétaire de ${esc(i.accountLogin)}">${opts}</select> <button type="submit" class="secondary">Rattacher</button></form></td></tr>`
+        );
+      })
+      .join("");
+    return (
+      `<h2>Installations de l'app</h2><p class="muted">Les dépôts d'une installation appartiennent à son propriétaire : lui seul (et les administrateurs) les voit, ` +
+      `et ses identifiants d'IA servent à leurs revues. Sans propriétaire, l'installation relève de l'instance.</p>` +
+      `<table><thead><tr><th>Compte GitHub</th><th>Propriétaire</th></tr></thead><tbody>${rows}</tbody></table>`
+    );
+  };
+
+  app.post("/app/admin/installations/:id", { preHandler: ctx.requireAdmin }, async (req, reply) => {
+    const r = req as AuthedRequest;
+    const inst = ctx.ownership.get(Number((req.params as { id: string }).id));
+    const raw = String((req.body as { owner?: unknown }).owner ?? "");
+    const owner = raw === "" ? null : users.byId(Number(raw));
+    if (!inst || (raw !== "" && (!owner || owner.status !== "active" || users.envOrphan(owner)))) {
+      return render(reply, "Comptes", page(r, `<p class="error">Installation ou compte invalide.</p>`), req, { status: 400 });
+    }
+    ctx.ownership.assign(inst.id, owner?.id ?? null);
+    req.log.info({ admin: r.user.login, installation: inst.id, owner: owner?.login ?? null }, "propriétaire d'installation modifié");
+    return render(reply, "Comptes", page(r, `<p class="ok">${esc(inst.accountLogin)} rattachée à ${esc(owner?.login ?? "l'instance")}.</p>`), req);
+  });
 
   app.get("/app/admin/users", { preHandler: ctx.requireAdmin }, async (req, reply) => render(reply, "Comptes", page(req as AuthedRequest), req));
 

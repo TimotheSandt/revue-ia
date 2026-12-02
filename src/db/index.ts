@@ -99,6 +99,19 @@ const MIGRATIONS: string[] = [
      decided_at TEXT,
      decided_by TEXT
    )`,
+  // USR-02 : installations de l'app rattachées à un compte (NULL = instance, réservée aux administrateurs),
+  // et compte propriétaire du dépôt au moment de chaque revue (cloisonnement de l'historique et des coûts).
+  `CREATE TABLE installations (
+     id INTEGER PRIMARY KEY,
+     account_login TEXT NOT NULL,
+     owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+     -- 1 : propriétaire choisi par un administrateur (jamais remplacé automatiquement, même NULL)
+     assigned INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX idx_installations_account ON installations(account_login);
+   ALTER TABLE reviews ADD COLUMN owner_id INTEGER;
+   CREATE INDEX idx_reviews_owner ON reviews(owner_id)`,
 ];
 
 export function openDb(path: string): DatabaseSync {

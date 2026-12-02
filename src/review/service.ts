@@ -10,6 +10,7 @@ import { RepoReader } from "./repo-reader.js";
 import { parseReviewOutput } from "./schema.js";
 import { globalSettings, type RepoSettings } from "./settings.js";
 import type { ReviewStore } from "./store.js";
+import type { OwnershipStore } from "../accounts/ownership.js";
 
 export interface Logger {
   info(o: object, msg?: string): void;
@@ -31,6 +32,14 @@ export interface ServiceDeps {
   settings?: (repo: string) => RepoSettings;
   /** Relecteur du mode agent ; undefined si aucun identifiant Claude n'est disponible. */
   agent?: (order: readonly string[]) => Pick<AgentReviewer, "review"> | undefined;
+  /** Rattachement des installations aux comptes du site (USR-02) ; absent = tout appartient à l'instance. */
+  ownership?: Pick<OwnershipStore, "record" | "remove" | "ownerOf">;
+}
+
+interface InstallationPayload {
+  action: string;
+  installation: { id: number; account: { login: string } };
+  sender?: { login: string };
 }
 
 interface PullRequestPayload {
@@ -84,10 +93,25 @@ export class ReviewService {
       this.d.log.info({ deliveryId }, "livraison déjà traitée");
       return;
     }
+    if (event === "installation") return this.onInstallation(payload as InstallationPayload);
     if (event === "pull_request") return this.onPullRequest(payload as PullRequestPayload);
     if (event === "issue_comment" || event === "pull_request_review_comment") {
       return this.onComment(payload as CommentPayload);
     }
+  }
+
+  /** USR-02 : la personne qui installe l'app devient propriétaire de l'installation (si elle a un compte). */
+  private onInstallation(p: InstallationPayload): void {
+    const o = this.d.ownership;
+    if (!o || !p.installation?.account?.login) return;
+    if (p.action === "deleted") o.remove(p.installation.id);
+    else o.record(p.installation.id, p.installation.account.login, p.sender?.login);
+    this.d.log.info({ installation: p.installation.id, action: p.action }, "installation de l'app");
+  }
+
+  /** Compte propriétaire du dépôt (USR-02) ; null = instance. */
+  private ownerOf(installationId: number, repo: string): number | null {
+    return this.d.ownership?.ownerOf(installationId, repo.split("/")[0] ?? "") ?? null;
   }
 
   private async onPullRequest(p: PullRequestPayload): Promise<void> {
@@ -131,7 +155,7 @@ export class ReviewService {
         if (text === "" || REVIEW_WORDS.test(text)) {
           await this.reviewPull(installationId, repo, number, "mention", true);
         } else {
-          await this.answer(api, repo, number, text);
+          await this.answer(api, repo, number, text, this.ownerOf(installationId, repo));
         }
       } catch (e) {
         this.d.log.error({ err: e, repo, number }, "échec de la réponse à la mention");
@@ -152,7 +176,7 @@ export class ReviewService {
     const api = await this.d.getApi(installationId);
     const pr = await api.getPull(repo, number);
     const sha = pr.head.sha;
-    const reviewId = this.d.store.begin(repo, number, sha, trigger, force);
+    const reviewId = this.d.store.begin(repo, number, sha, trigger, force, "review", this.ownerOf(installationId, repo));
     if (reviewId === undefined) {
       this.d.log.info({ repo, number, sha }, "commit déjà relu");
       return;
@@ -246,12 +270,12 @@ export class ReviewService {
     }
   }
 
-  private async answer(api: InstallationApi, repo: string, number: number, question: string): Promise<void> {
+  private async answer(api: InstallationApi, repo: string, number: number, question: string, ownerId: number | null): Promise<void> {
     const ctx = await gatherContext(api, repo, number);
     const s = this.settings(repo);
     const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
     // Les réponses aux mentions sont tracées aussi : elles consomment le fournisseur (coûts, WEB-08).
-    const id = this.d.store.begin(repo, number, ctx.pr.head.sha, "mention:question", true, "question")!;
+    const id = this.d.store.begin(repo, number, ctx.pr.head.sha, "mention:question", true, "question", ownerId)!;
     try {
       const res = await completeWithFallback(this.d.providers(s.providerOrder), {
         system: questionSystemPrompt(opts),
