@@ -188,10 +188,10 @@ describe("clés des fournisseurs (WEB-09)", () => {
     expect(page.body).toContain("absent, renseigner <code>OPENAI_MODEL</code>");
     expect(page.body).toContain("absent, renseigner <code>OPENAI_COMPAT_MODEL</code>");
     expect(page.body).not.toContain("motdepasse");
-    await b.post("/app/providers/gemini", { _csrf: csrfOf(page.body), key: "AIza-gemini-key-123" });
-    expect(providerKeysFrom(secrets)).toEqual({ geminiApiKey: "AIza-gemini-key-123" });
+    await b.post("/app/providers/gemini", { _csrf: csrfOf(page.body), key: "fausse-cle-gemini" });
+    expect(providerKeysFrom(secrets)).toEqual({ geminiApiKey: "fausse-cle-gemini" });
     // OpenAI reste inactif tant que OPENAI_MODEL manque.
-    await b.post("/app/providers/openai", { _csrf: csrfOf(page.body), key: "sk-openai-key-123" });
+    await b.post("/app/providers/openai", { _csrf: csrfOf(page.body), key: "fausse-cle-openai" });
     expect(buildProviders(env, providerKeysFrom(secrets)).map((p) => p.id)).toEqual(["gemini"]);
   });
 });
