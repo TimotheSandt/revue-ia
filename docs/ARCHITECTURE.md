@@ -23,6 +23,9 @@ tests/          unitaires et intégration
 ```
 Couches : `web` et `github` appellent `review` ; `review` appelle `providers` et `notify` ; `providers` n'importe rien d'autre. Contrôle automatique prévu par règle ESLint (import restrictions).
 
+## Réglages par dépôt
+`src/review/settings.ts` : valeurs globales tirées de `.env`, surcharges par dépôt en base (table `repo_settings`, champ `NULL` = valeur globale). Le pipeline lit les réglages effectifs à chaque événement. Les clés des fournisseurs saisies sur le site (secrets `provider_key:<id>`) priment sur l'environnement.
+
 ## Interface Provider
 `complete({ system, user, maxTokens, signal }) -> { text, model, usage }`. Le fournisseur ne connaît pas le format de revue : `src/review/` construit les prompts, valide la sortie JSON (zod) et place les commentaires sur des lignes réelles du diff. Le repli (`completeWithFallback`) enchaîne les fournisseurs dans l'ordre `PROVIDER_ORDER`.
 

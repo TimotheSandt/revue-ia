@@ -55,8 +55,15 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-03 | `src/web/totp.ts` (RFC 6238, vecteurs RFC 4226 et 6238 vérifiés, tolérance ±1 pas, anti-rejeu), `src/web/mfa-store.ts` `MfaStore` (secret chiffré AES-GCM, 10 codes de secours stockés en SHA-256, usage unique), `src/web/mfa.ts` (inscription obligatoire à la première connexion, renouvellement de l'identifiant de session après le second facteur, 10 essais par compte), `src/cli/reset-mfa.ts` ; `tests/totp.test.ts`, `tests/web-auth.test.ts` « second facteur TOTP » : 6 cas. |
 | WEB-04 | `src/web/mfa.ts` routes `/app/security/passkeys/*` et `/login/2fa/passkey/*` (`@simplewebauthn/server`, défi à usage unique de 5 min, compteur mis à jour), script navigateur `/static/passkey.js` ; tests avec un authentificateur logiciel P-256 (`tests/web-helpers.ts` `SoftAuthenticator`) : ajout puis connexion, autre origine refusée, défi rejoué refusé, CSRF exigé, dernier facteur non retirable. **Navigateur réel** : Chromium (Playwright) avec authentificateur virtuel WebAuthn, serveur `node dist/index.js` : ajout de la passkey puis connexion par passkey jusqu'à `/app` (« Tableau de bord »), le 2026-12-02. |
 
+### Lot « dépôts et fournisseurs » (branche `feat/web-depots`)
+| ID | Preuve |
+|---|---|
+| WEB-05 | `src/review/settings.ts` `RepoSettingsStore` (migration 4, surcharge par dépôt, champ vide = valeur de `.env`), `src/web/repos.ts` `registerRepoPages` (liste des dépôts installés via `GitHubClient.listInstallationRepos`, formulaire validé `parseRepoForm`), `ReviewService` lit `settings(repo)` (dépôt activé, auteurs, branches, langue, consignes). `tests/web-settings.test.ts` : formulaire, réglages effectifs, pipeline (auteur et branche propres au dépôt, langue et consignes dans le prompt, dépôt désactivé ignoré y compris les mentions), pages (liste, enregistrement, réinitialisation, contenu échappé, nom invalide → 404) ; `tests/github-app.test.ts` (pagination des installations). |
+| WEB-06 | **Partiel** : mode de publication par dépôt (commentaires seulement / peut demander des changements) prouvé par le test « auteurs, branches… » (`REQUEST_CHANGES`). Le mode de revue « agent » n'est pas encore fait (voir GAPS.md). |
+| WEB-09 | `src/web/providers.ts` `registerProviderPages`, `providerKeysFrom` ; `buildProviders(env, keys)` donne la priorité aux clés du site. Tests : clé enregistrée chiffrée (absente en clair de la table), jamais réaffichée, retrait, priorité sur l'environnement, clé invalide → 400, CSRF exigé. |
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (88 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (99 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 `npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités

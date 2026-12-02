@@ -43,7 +43,11 @@ export class Browser {
 
 export const csrfOf = (html: string) => /name="_csrf" value="([^"]+)"/.exec(html)?.[1] ?? /data-csrf="([^"]+)"/.exec(html)?.[1] ?? "";
 
-export function makeApp(over: Record<string, string> = {}, clock = { t: Date.parse("2026-12-02T10:00:00Z") }) {
+export function makeApp(
+  over: Record<string, string> = {},
+  clock = { t: Date.parse("2026-12-02T10:00:00Z") },
+  extra: { listRepos?: () => Promise<{ fullName: string; private: boolean }[]> } = {},
+) {
   const db = openDb(":memory:");
   const secrets = new SecretStore(db, masterKey);
   secrets.set("github_client_id", "Iv1.client");
@@ -60,7 +64,7 @@ export function makeApp(over: Record<string, string> = {}, clock = { t: Date.par
     return new Response("not found", { status: 404 });
   };
   const env = loadEnv({ PUBLIC_URL, MASTER_KEY: masterKey, WEB_ALLOWED_LOGINS: "timothe", ...over });
-  const app = buildServer({ env, secrets, db, onWebhook: () => {}, fetch: fetchMock as typeof fetch, now: () => clock.t });
+  const app = buildServer({ env, secrets, db, onWebhook: () => {}, fetch: fetchMock as typeof fetch, now: () => clock.t, ...extra });
   return { app, db, secrets, clock, env, setUser: (u: { login: string; id: number }) => (ghUser = u) };
 }
 

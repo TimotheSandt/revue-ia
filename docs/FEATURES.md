@@ -30,11 +30,11 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 | WEB-02 | Sessions sécurisées, CSRF, limitation de débit | Fait |
 | WEB-03 | 2FA TOTP + codes de secours | Fait |
 | WEB-04 | 2FA passkeys WebAuthn | Fait |
-| WEB-05 | Gestion dépôts, auteurs, branches, langue, consignes | Absent |
-| WEB-06 | Mode de revue par dépôt (simple/agent) et publication (commentaires/changements) | Absent |
+| WEB-05 | Gestion dépôts, auteurs, branches, langue, consignes | Fait |
+| WEB-06 | Mode de revue par dépôt (simple/agent) et publication (commentaires/changements) | Partiel |
 | WEB-07 | Historique des revues | Absent |
 | WEB-08 | Coûts et usage par fournisseur | Absent |
-| WEB-09 | Clés fournisseurs : saisie, remplacement, jamais affichées | Absent |
+| WEB-09 | Clés fournisseurs : saisie, remplacement, jamais affichées | Fait |
 
 ## M3 : autres fournisseurs
 | ID | Fonctionnalité | Statut |

@@ -73,6 +73,7 @@ Reportez les deux valeurs générées, puis renseignez :
 ### Fournisseur d'IA : Claude
 - **Abonnement Claude** : sur votre PC, avec Claude Code installé, lancez `claude setup-token` et copiez le jeton dans `CLAUDE_CODE_OAUTH_TOKEN`. Les revues consomment le quota de votre abonnement. Vérifiez que les conditions d'utilisation d'Anthropic autorisent cet usage automatisé pour votre cas.
 - **Clé API** : créez une clé sur console.anthropic.com et copiez-la dans `ANTHROPIC_API_KEY` (facturation à l'usage).
+- Les clés peuvent aussi être saisies plus tard sur le site (page **Fournisseurs**) : elles sont chiffrées en base et remplacent celles de `.env`.
 - Avec les deux, `PROVIDER_ORDER` fixe l'ordre : si le premier échoue (quota, panne), le suivant prend le relais.
 
 ## 7. Démarrer
@@ -98,7 +99,9 @@ Permissions demandées (minimales) : Metadata (lecture), Contents (lecture), Pul
 ## 9. Se connecter au site
 1. Ouvrez `https://revuo.example.com/login` et cliquez sur **Se connecter avec GitHub**.
 2. Première connexion : scannez le QR code avec une application TOTP (Aegis, 2FAS, 1Password…) et saisissez le code. **Notez les 10 codes de secours** affichés une seule fois.
-3. Page **Sécurité** : ajoutez une passkey (Touch ID, Windows Hello, YubiKey) pour vous connecter sans code.
+3. Page **Dépôts** : réglages propres à chaque dépôt (activer ou non, auteurs autorisés, branches, langue, consignes, publication). Un champ vide reprend la valeur de `.env`.
+4. Page **Fournisseurs** : clés d'IA, jamais réaffichées.
+5. Page **Sécurité** : ajoutez une passkey (Touch ID, Windows Hello, YubiKey) pour vous connecter sans code.
 
 Le second facteur est obligatoire : aucune page de configuration n'est accessible sans lui. En cas de perte de tous les facteurs (application TOTP, passkeys et codes de secours), effacez-les depuis le serveur puis réinscrivez-vous :
 ```bash

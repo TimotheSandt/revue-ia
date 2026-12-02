@@ -15,6 +15,8 @@ export interface WebDeps {
   db: DatabaseSync;
   fetch?: typeof fetch;
   now?: () => number;
+  /** Dépôts où l'app GitHub est installée (page Dépôts). */
+  listRepos?: () => Promise<{ fullName: string; private: boolean }[]>;
 }
 
 export interface AuthedRequest extends FastifyRequest {

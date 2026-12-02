@@ -96,6 +96,22 @@ export class GitHubClient {
     return JSON.parse(text);
   }
 
+  /** Dépôts accessibles à l'app, toutes installations confondues. */
+  async listInstallationRepos(): Promise<{ fullName: string; installationId: number; private: boolean }[]> {
+    const installs = (await this.appRequest("/app/installations?per_page=100")) as { id: number }[];
+    const out: { fullName: string; installationId: number; private: boolean }[] = [];
+    for (const inst of installs) {
+      for (let page = 1; page <= 10; page++) {
+        const r = JSON.parse(await this.request(inst.id, "GET", `/installation/repositories?per_page=100&page=${page}`)) as {
+          repositories: { full_name: string; private: boolean }[];
+        };
+        out.push(...r.repositories.map((x) => ({ fullName: x.full_name, installationId: inst.id, private: x.private })));
+        if (r.repositories.length < 100) break;
+      }
+    }
+    return out;
+  }
+
   forInstallation(installationId: number): InstallationApi {
     return new InstallationApi(this, installationId);
   }

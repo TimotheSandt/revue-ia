@@ -1,0 +1,152 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { globalSettings, RepoSettingsStore, type PublishMode, type RepoOverrides } from "../review/settings.js";
+import { csrfField, esc } from "./html.js";
+import type { AuthedRequest, WebContext } from "./index.js";
+
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const NAME = /^[A-Za-z0-9._-]{1,100}$/;
+const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+const BRANCH = /^(\*|[^\s~^:?*[\\]{1,200})$/;
+const PUBLISH_LABELS: Record<PublishMode, string> = {
+  comment: "Commentaires seulement (ne bloque jamais la fusion)",
+  "request-changes": "Peut demander des changements",
+};
+
+const list = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+
+/** Valide le formulaire ; retourne les surcharges ou la liste des erreurs. Champ vide = valeur globale. */
+export function parseRepoForm(body: Record<string, unknown>): { overrides?: RepoOverrides; errors: string[] } {
+  const str = (k: string) => (typeof body[k] === "string" ? (body[k] as string) : "").trim();
+  const errors: string[] = [];
+  const authors = list(str("allowed_authors").toLowerCase());
+  if (authors.length > 100 || authors.some((a) => !LOGIN.test(a))) errors.push("Auteurs : logins GitHub invalides.");
+  const branches = list(str("target_branches"));
+  if (branches.length > 50 || branches.some((b) => !BRANCH.test(b))) errors.push("Branches : noms invalides.");
+  const language = str("language");
+  if (language.length > 40) errors.push("Langue : 40 caractères au plus.");
+  const instructions = str("instructions").replace(/\r\n/g, "\n");
+  if (instructions.length > 4000) errors.push("Consignes : 4000 caractères au plus.");
+  const pm = str("publish_mode");
+  if (pm !== "" && pm !== "comment" && pm !== "request-changes") errors.push("Mode de publication invalide.");
+  if (errors.length) return { errors };
+  return {
+    errors,
+    overrides: {
+      enabled: body.enabled === "on",
+      allowedAuthors: str("allowed_authors") === "" ? null : authors,
+      targetBranches: branches.length ? branches : null,
+      language: language || null,
+      instructions: instructions || null,
+      publishMode: (pm || null) as PublishMode | null,
+    },
+  };
+}
+
+/** WEB-05 / WEB-06 : dépôts, auteurs autorisés, branches, langue, consignes, mode de publication. */
+export function registerRepoPages(app: FastifyInstance, ctx: WebContext): RepoSettingsStore {
+  const { deps, render } = ctx;
+  const store = new RepoSettingsStore(deps.db, deps.env);
+  const g = () => globalSettings(deps.env);
+
+  app.get("/app/repos", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    let installed: { fullName: string; private: boolean }[] = [];
+    let warning = "";
+    if (deps.listRepos) {
+      try {
+        installed = await deps.listRepos();
+      } catch (e) {
+        req.log.warn({ err: e instanceof Error ? e.message : e }, "liste des dépôts indisponible");
+        warning = `<p class="error">Impossible de lister les dépôts de l'app GitHub (app non créée ou GitHub injoignable).</p>`;
+      }
+    }
+    const saved = store.all();
+    const names = new Map<string, { fullName: string; installed: boolean; private: boolean }>();
+    for (const r of installed) names.set(r.fullName.toLowerCase(), { fullName: r.fullName, installed: true, private: r.private });
+    for (const k of saved.keys()) if (!names.has(k)) names.set(k, { fullName: k, installed: false, private: false });
+    const rows = [...names.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, r]) => {
+        const o = saved.get(key);
+        const state = o && !o.enabled ? '<span class="muted">Désactivé</span>' : '<span class="ok">Actif</span>';
+        const custom = o ? "Réglages propres" : '<span class="muted">Valeurs globales</span>';
+        return (
+          `<tr><td><a href="/app/repos/${esc(r.fullName)}">${esc(r.fullName)}</a>${r.private ? ' <span class="muted">(privé)</span>' : ""}` +
+          `${r.installed ? "" : ' <span class="muted">(app non installée)</span>'}</td><td>${state}</td><td>${custom}</td></tr>`
+        );
+      })
+      .join("");
+    const gs = g();
+    const body =
+      warning +
+      (rows
+        ? `<table><thead><tr><th>Dépôt</th><th>État</th><th>Réglages</th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<p class="muted">Aucun dépôt : installez l'app GitHub sur vos dépôts.</p>`) +
+      `<div class="card"><h2>Valeurs globales</h2><p class="muted">Définies dans <code>.env</code>, utilisées quand un dépôt n'a pas de réglage propre.</p><table>` +
+      `<tr><th>Auteurs autorisés</th><td>${esc(gs.allowedAuthors.join(", ")) || '<span class="error">aucun</span>'}</td></tr>` +
+      `<tr><th>Branches cibles</th><td>${esc(gs.targetBranches.join(", "))}</td></tr>` +
+      `<tr><th>Langue</th><td>${esc(gs.language)}</td></tr>` +
+      `<tr><th>Consignes</th><td>${gs.instructions ? `<pre>${esc(gs.instructions)}</pre>` : '<span class="muted">aucune</span>'}</td></tr>` +
+      `<tr><th>Publication</th><td>${esc(PUBLISH_LABELS[gs.publishMode])}</td></tr></table></div>`;
+    return render(reply, "Dépôts", body, req);
+  });
+
+  const repoOf = (req: FastifyRequest) => {
+    const { owner, name } = req.params as { owner: string; name: string };
+    return OWNER.test(owner) && NAME.test(name) ? `${owner}/${name}` : undefined;
+  };
+
+  const editPage = (req: FastifyRequest, reply: FastifyReply, repo: string, o: RepoOverrides | undefined, notice = "", status = 200) => {
+    const csrf = (req as AuthedRequest).session.csrf;
+    const gs = g();
+    const v = (x: string | null | undefined) => esc(x ?? "");
+    const opt = (val: string, label: string, cur: string) => `<option value="${val}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
+    const body =
+      notice +
+      `<p><a href="/app/repos">← Dépôts</a> · <a href="https://github.com/${esc(repo)}">Voir sur GitHub</a></p>` +
+      `<p class="muted">Champ vide = valeur globale (indiquée en gris).</p>` +
+      `<form method="post" action="/app/repos/${esc(repo)}">${csrfField(csrf)}` +
+      `<label><input type="checkbox" name="enabled"${o?.enabled === false ? "" : " checked"}> Relire les PR de ce dépôt</label>` +
+      `<label for="allowed_authors">Auteurs autorisés (logins GitHub, séparés par des virgules)</label>` +
+      `<input id="allowed_authors" name="allowed_authors" size="60" value="${v(o?.allowedAuthors?.join(", "))}" placeholder="${esc(gs.allowedAuthors.join(", "))}">` +
+      `<label for="target_branches">Branches cibles relues (<code>*</code> = toutes)</label>` +
+      `<input id="target_branches" name="target_branches" size="60" value="${v(o?.targetBranches?.join(", "))}" placeholder="${esc(gs.targetBranches.join(", "))}">` +
+      `<label for="language">Langue des revues</label>` +
+      `<input id="language" name="language" maxlength="40" value="${v(o?.language)}" placeholder="${esc(gs.language)}">` +
+      `<label for="instructions">Consignes de revue pour ce dépôt</label>` +
+      `<textarea id="instructions" name="instructions" maxlength="4000" placeholder="${esc(gs.instructions ?? "")}">${v(o?.instructions)}</textarea>` +
+      `<label for="publish_mode">Publication</label><select id="publish_mode" name="publish_mode">` +
+      opt("", `Valeur globale (${PUBLISH_LABELS[gs.publishMode]})`, o?.publishMode ?? "") +
+      opt("comment", PUBLISH_LABELS.comment, o?.publishMode ?? "") +
+      opt("request-changes", PUBLISH_LABELS["request-changes"], o?.publishMode ?? "") +
+      `</select><p><button type="submit">Enregistrer</button></p></form>` +
+      (o
+        ? `<form method="post" action="/app/repos/${esc(repo)}/reset">${csrfField(csrf)}<button type="submit" class="secondary">Revenir aux valeurs globales</button></form>`
+        : "");
+    return render(reply, repo, body, req, { status });
+  };
+
+  app.get("/app/repos/:owner/:name", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const repo = repoOf(req);
+    if (!repo) return reply.code(404).send();
+    return editPage(req, reply, repo, store.get(repo));
+  });
+
+  app.post("/app/repos/:owner/:name", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const repo = repoOf(req);
+    if (!repo) return reply.code(404).send();
+    const { overrides, errors } = parseRepoForm(req.body as Record<string, unknown>);
+    if (!overrides) return editPage(req, reply, repo, store.get(repo), `<p class="error">${errors.map(esc).join("<br>")}</p>`, 400);
+    store.save(repo, overrides);
+    req.log.info({ repo, login: (req as AuthedRequest).session.login }, "réglages du dépôt enregistrés");
+    return editPage(req, reply, repo, store.get(repo), `<p class="ok">Réglages enregistrés.</p>`);
+  });
+
+  app.post("/app/repos/:owner/:name/reset", { preHandler: ctx.requireAuth }, async (req, reply) => {
+    const repo = repoOf(req);
+    if (!repo) return reply.code(404).send();
+    store.reset(repo);
+    return reply.redirect(`/app/repos/${repo}`);
+  });
+
+  return store;
+}

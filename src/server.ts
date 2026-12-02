@@ -4,8 +4,10 @@ import type { Env } from "./config/env.js";
 import type { SecretStore } from "./db/index.js";
 import { registerSetupRoutes } from "./github/manifest.js";
 import { verifySignature } from "./github/signature.js";
-import { registerWeb } from "./web/index.js";
+import { registerWeb, type WebDeps } from "./web/index.js";
 import { registerMfa } from "./web/mfa.js";
+import { registerProviderPages } from "./web/providers.js";
+import { registerRepoPages } from "./web/repos.js";
 
 export interface WebhookEvent {
   event: string;
@@ -21,6 +23,7 @@ export interface ServerDeps {
   /** Base de données : active le site de configuration (/login, /app). */
   db?: DatabaseSync;
   now?: () => number;
+  listRepos?: WebDeps["listRepos"];
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
@@ -39,8 +42,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   registerSetupRoutes(app, { env: deps.env, secrets: deps.secrets, fetch: deps.fetch });
 
   if (deps.db) {
-    const web = registerWeb(app, { env: deps.env, secrets: deps.secrets, db: deps.db, fetch: deps.fetch, now: deps.now });
+    const web = registerWeb(app, { env: deps.env, secrets: deps.secrets, db: deps.db, fetch: deps.fetch, now: deps.now, listRepos: deps.listRepos });
     registerMfa(app, web);
+    registerRepoPages(app, web);
+    registerProviderPages(app, web);
   }
 
   app.get("/healthz", async () => ({ status: "ok" }));

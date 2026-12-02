@@ -56,4 +56,20 @@ describe("GitHubClient", () => {
     expect(await api.getFile("o/r", "a b/c.md", "main")).toBeUndefined();
     expect(String(f.mock.calls[1]![0])).toContain("/contents/a%20b/c.md?ref=main");
   });
+
+  it("liste les dépôts de toutes les installations, page par page", async () => {
+    const f = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.endsWith("/access_tokens")) return json({ token: "t", expires_at: new Date(Date.now() + 3_600_000).toISOString() }, 201);
+      if (u.includes("/app/installations?")) return json([{ id: 1 }, { id: 2 }]);
+      if (new URL(u).searchParams.get("page") === "1") {
+        return json({ repositories: Array.from({ length: 100 }, (_, i) => ({ full_name: `o/r${i}`, private: i === 0 })) });
+      }
+      return json({ repositories: [{ full_name: "o/last", private: false }] });
+    });
+    const repos = await new GitHubClient({ appId: "1", privateKey, fetch: f as unknown as typeof fetch }).listInstallationRepos();
+    expect(repos).toHaveLength(202);
+    expect(repos[0]).toEqual({ fullName: "o/r0", installationId: 1, private: true });
+    expect(repos.at(-1)).toEqual({ fullName: "o/last", installationId: 2, private: false });
+  });
 });
