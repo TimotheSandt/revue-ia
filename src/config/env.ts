@@ -11,6 +11,17 @@ const schema = z.object({
   APP_NAME: z.string().min(1).max(34).default("Revuo"),
   // Jeton protégeant la page /setup (création de l'app GitHub). Absent = page désactivée.
   SETUP_TOKEN: z.string().min(16).optional(),
+  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  // Jeton de `claude setup-token` (abonnement Claude)
+  CLAUDE_CODE_OAUTH_TOKEN: z.string().min(1).optional(),
+  CLAUDE_MODEL: z.string().default("claude-sonnet-5-5"),
+  CLAUDE_PRICE_INPUT_PER_MTOK: z.coerce.number().nonnegative().optional(),
+  CLAUDE_PRICE_OUTPUT_PER_MTOK: z.coerce.number().nonnegative().optional(),
+  // Ordre de repli des fournisseurs
+  PROVIDER_ORDER: z
+    .string()
+    .default("claude-subscription,claude-api")
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
   // Auteurs de PR autorisés (logins GitHub, séparés par des virgules)
   ALLOWED_AUTHORS: z
     .string()

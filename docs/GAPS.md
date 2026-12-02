@@ -10,3 +10,5 @@
 - Licence non choisie : pas de fichier LICENSE tant que l'utilisateur n'a pas tranché.
 - Le flux manifeste (`/setup`) et l'API GitHub n'ont été testés qu'avec un faux `fetch` : jamais contre github.com (à faire lors du premier déploiement).
 - PR #2 (scaffold) non fusionnée au moment de ce lot : les branches suivantes sont empilées dessus.
+- PRV-02/03 jamais appelés pour de vrai (pas de clé ni de jeton ici) : seuls des faux `fetch` et `query` sont testés. Le nom de modèle par défaut `claude-sonnet-5-5` et la forme exacte du message `result` du Agent SDK sont à confirmer au premier essai réel.
+- Clés des fournisseurs lues dans l'environnement du serveur (M1) ; stockage chiffré en base et saisie via le site prévus en M2 (WEB-09).
