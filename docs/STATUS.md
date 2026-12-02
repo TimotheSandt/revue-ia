@@ -100,7 +100,7 @@ Changement de comportement : un identifiant inconnu dans `PROVIDER_ORDER` était
 ### Lot « ordre de repli par dépôt » (branche `feat/repli-par-depot`)
 | ID | Preuve |
 |---|---|
-| PRV-08 | Migration 7 (`repo_settings.provider_order`), `RepoSettings.providerOrder` (`src/review/settings.ts`), `ReviewService` passe l'ordre effectif à `providers(order)` et `agent(order)` pour la revue et les mentions, `agentCredentials(env, keys, order)`, formulaire `parseRepoForm` (identifiants validés, doublons refusés, vide = global) et page Dépôts (identifiants listés, non configurés signalés, alerte si aucun fournisseur de l'ordre n'est utilisable). `tests/web-settings.test.ts` : formulaire, pipeline (ordre global puis propre au dépôt, mode agent, mention), page ; `tests/providers.test.ts` « agentCredentials suit l'ordre du dépôt ». |
+| PRV-08 | Suites CodeRabbit de la PR #26 : `INSTALLATION.md` précise que l'ordre du dépôt remplace `PROVIDER_ORDER` pour l'activation et que l'agent prend le premier Claude disposant d'un identifiant. Migration 7 (`repo_settings.provider_order`), `RepoSettings.providerOrder` (`src/review/settings.ts`), `ReviewService` passe l'ordre effectif à `providers(order)` et `agent(order)` pour la revue et les mentions, `agentCredentials(env, keys, order)`, formulaire `parseRepoForm` (identifiants validés, doublons refusés, vide = global) et page Dépôts (identifiants listés, non configurés signalés, alerte si aucun fournisseur de l'ordre n'est utilisable). `tests/web-settings.test.ts` : formulaire, pipeline (ordre global puis propre au dépôt, mode agent, mention), page ; `tests/providers.test.ts` « agentCredentials suit l'ordre du dépôt ». |
 
 ### Lot « tunnels » (branche `docs/tunnels`)
 | ID | Preuve |

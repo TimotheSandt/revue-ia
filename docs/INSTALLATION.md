@@ -77,7 +77,7 @@ Reportez les deux valeurs générées, puis renseignez :
 - Avec les deux, `PROVIDER_ORDER` fixe l'ordre : si le premier échoue (quota, panne), le suivant prend le relais.
 
 ### Autres fournisseurs d'IA
-Chaque fournisseur s'active quand sa clé (dans `.env` ou sur le site) et, s'il en faut, son modèle et son URL sont renseignés, **et** qu'il figure dans `PROVIDER_ORDER`. Identifiants possibles : `claude-subscription`, `claude-api`, `mistral`, `gemini`, `openai`, `openrouter`, `ollama`, `openai-compatible` ; un identifiant mal orthographié empêche le démarrage.
+Chaque fournisseur s'active quand sa clé (dans `.env` ou sur le site) et, s'il en faut, son modèle et son URL sont renseignés, **et** qu'il figure dans l'ordre utilisé pour le dépôt : l'ordre propre au dépôt (page **Dépôts**) s'il en a un, sinon `PROVIDER_ORDER`. Identifiants possibles : `claude-subscription`, `claude-api`, `mistral`, `gemini`, `openai`, `openrouter`, `ollama`, `openai-compatible` ; un identifiant mal orthographié empêche le démarrage.
 
 | Fournisseur | Où obtenir la clé | Variables |
 |---|---|---|
@@ -96,7 +96,7 @@ PROVIDER_ORDER=gemini,claude-api
 ```
 - Tarifs (facultatifs, pour le suivi des coûts) : `<FOURNISSEUR>_PRICE_INPUT_PER_MTOK` et `<FOURNISSEUR>_PRICE_OUTPUT_PER_MTOK` en USD par million de jetons (`MISTRAL_`, `GEMINI_`, `OPENAI_`, `OPENROUTER_`, `OPENAI_COMPAT_`). Sans tarif, OpenRouter reprend le coût renvoyé dans sa réponse ; Ollama compte 0 ; les autres affichent un coût inconnu.
 - Le mode de revue « agent » reste réservé à Claude : avec un autre fournisseur, la revue se fait en mode simple.
-- Ordre propre à un dépôt : page **Dépôts** du site, champ « Ordre des fournisseurs » (vide = `PROVIDER_ORDER`). Exemple : un modèle local gratuit pour un dépôt personnel, Claude pour un dépôt de travail. Le mode agent prend le premier fournisseur Claude de cet ordre.
+- Ordre propre à un dépôt : page **Dépôts** du site, champ « Ordre des fournisseurs » (vide = `PROVIDER_ORDER`). Exemple : un modèle local gratuit pour un dépôt personnel, Claude pour un dépôt de travail. Le mode agent prend le premier fournisseur Claude de cet ordre qui dispose d'un identifiant.
 - Pour joindre un Ollama ou un vLLM qui tourne chez vous depuis le VPS (Tailscale ou Cloudflare Tunnel) : voir [TUNNELS.md](TUNNELS.md).
 - Un modèle local doit avoir un contexte assez long pour le diff et les fichiers liés (32 000 jetons ou plus conseillés) : avec Ollama, réglez `num_ctx` dans un Modelfile ou `OLLAMA_CONTEXT_LENGTH`, sinon le début du prompt est tronqué sans erreur.
 
@@ -156,7 +156,7 @@ Restaurer : `docker compose down`, remplacer `/data/revuo.sqlite` dans le volume
 | Livraison GitHub en 401 | Secret de webhook différent : recréez l'app ou vérifiez la base de données restaurée |
 | Livraison en 503 | App non configurée : refaites l'étape 8 |
 | Aucune revue, log « auteur non autorisé » | Ajoutez le login dans `ALLOWED_AUTHORS`, `docker compose up -d` |
-| Log « Aucun fournisseur d'IA configuré » | Renseignez une clé (et le modèle s'il en faut) d'un fournisseur présent dans `PROVIDER_ORDER` |
+| Log « Aucun fournisseur d'IA configuré » | Aucun fournisseur de `PROVIDER_ORDER` n'est utilisable : renseignez une clé (et le modèle s'il en faut). Les dépôts qui ont leur propre ordre (page **Dépôts**) ne dépendent pas de `PROVIDER_ORDER` |
 | « Configuration invalide : PROVIDER_ORDER… identifiant inconnu » | Corrigez l'orthographe : identifiants listés dans la section « Autres fournisseurs d'IA » |
 | Revue en échec « [ollama] injoignable » | Le serveur local ou le tunnel est coupé, ou `OLLAMA_BASE_URL` est faux : [TUNNELS.md](TUNNELS.md), section Dépannage |
 | Revue échoue avec le jeton d'abonnement | Jeton expiré ou quota atteint : régénérez-le ou ajoutez la clé API en repli |
