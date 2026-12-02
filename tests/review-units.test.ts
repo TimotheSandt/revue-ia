@@ -40,6 +40,11 @@ describe("parseReviewOutput", () => {
     expect(parseReviewOutput(JSON.stringify(ok)).findings).toHaveLength(1);
     expect(parseReviewOutput("```json\n" + JSON.stringify(ok) + "\n```").summary).toBe("ok");
     expect(parseReviewOutput("Voici :\n" + JSON.stringify(ok) + "\nFin").summary).toBe("ok");
+    // Un bloc de code dans une chaîne JSON n'est pas pris pour l'enveloppe.
+    const inner = { summary: "s", findings: [{ path: "a.ts", line: 1, title: "t", body: "```ts\nconst x = 1;\n```" }] };
+    expect(parseReviewOutput(JSON.stringify(inner)).findings[0]!.body).toContain("const x");
+    expect(parseReviewOutput("```json\n" + JSON.stringify(inner) + "\n```").findings).toHaveLength(1);
+    expect(parseReviewOutput("Note {a} :\n```json\n" + JSON.stringify(ok) + "\n```").summary).toBe("ok");
   });
   it("applique les défauts et rejette l'invalide", () => {
     expect(parseReviewOutput('{"summary":"s"}')).toEqual({ summary: "s", verdict: "comment", findings: [] });
