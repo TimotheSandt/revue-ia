@@ -24,7 +24,7 @@ tests/          unitaires et intégration
 Couches : `web` et `github` appellent `review` ; `review` appelle `providers` et `notify` ; `providers` n'importe rien d'autre. Contrôle automatique prévu par règle ESLint (import restrictions).
 
 ## Interface Provider
-`review(input, opts) -> { summary, findings[], usage }`. La sortie JSON est validée par schéma. Le repli enchaîne les fournisseurs dans l'ordre configuré.
+`complete({ system, user, maxTokens, signal }) -> { text, model, usage }`. Le fournisseur ne connaît pas le format de revue : `src/review/` construit les prompts, valide la sortie JSON (zod) et place les commentaires sur des lignes réelles du diff. Le repli (`completeWithFallback`) enchaîne les fournisseurs dans l'ordre `PROVIDER_ORDER`.
 
 ## GitHub App
 Permissions minimales : pull_requests write, contents read, metadata read, issues write (mentions). Événements : pull_request, issue_comment, pull_request_review_comment. Secrets uniquement côté serveur.

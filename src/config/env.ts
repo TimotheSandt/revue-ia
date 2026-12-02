@@ -1,0 +1,51 @@
+import { z } from "zod";
+
+const schema = z.object({
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  PUBLIC_URL: z.string().url(),
+  DATA_DIR: z.string().default("./data"),
+  // 32 octets en base64 (openssl rand -base64 32)
+  MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, {
+    message: "MASTER_KEY doit être 32 octets en base64",
+  }),
+  APP_NAME: z.string().min(1).max(34).default("Revuo"),
+  // Jeton protégeant la page /setup (création de l'app GitHub). Absent = page désactivée.
+  SETUP_TOKEN: z.string().min(16).optional(),
+  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  // Jeton de `claude setup-token` (abonnement Claude)
+  CLAUDE_CODE_OAUTH_TOKEN: z.string().min(1).optional(),
+  CLAUDE_MODEL: z.string().default("claude-sonnet-5-5"),
+  CLAUDE_PRICE_INPUT_PER_MTOK: z.coerce.number().nonnegative().optional(),
+  CLAUDE_PRICE_OUTPUT_PER_MTOK: z.coerce.number().nonnegative().optional(),
+  // Ordre de repli des fournisseurs
+  PROVIDER_ORDER: z
+    .string()
+    .default("claude-subscription,claude-api")
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
+  // Branches cibles relues ("*" = toutes), séparées par des virgules
+  TARGET_BRANCHES: z
+    .string()
+    .default("*")
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
+  REVIEW_LANGUAGE: z.string().default("français"),
+  REVIEW_INSTRUCTIONS: z.string().optional(),
+  // comment : ne bloque jamais la fusion ; request-changes : peut demander des changements
+  REVIEW_MODE: z.enum(["comment", "request-changes"]).default("comment"),
+  REVIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+  // Auteurs de PR autorisés (logins GitHub, séparés par des virgules)
+  ALLOWED_AUTHORS: z
+    .string()
+    .default("")
+    .transform((v) => v.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)),
+});
+
+export type Env = z.infer<typeof schema>;
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const parsed = schema.safeParse(source);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Configuration invalide : ${details}`);
+  }
+  return parsed.data;
+}

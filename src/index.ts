@@ -1,0 +1,43 @@
+import { join } from "node:path";
+import { loadEnv } from "./config/env.js";
+import { openDb, SecretStore } from "./db/index.js";
+import { GitHubClient } from "./github/app.js";
+import { buildProviders } from "./providers/index.js";
+import { ReviewService } from "./review/service.js";
+import { ReviewStore } from "./review/store.js";
+import { buildServer } from "./server.js";
+
+const env = loadEnv();
+const db = openDb(join(env.DATA_DIR, "revuo.sqlite"));
+const secrets = new SecretStore(db, env.MASTER_KEY);
+
+// Le client GitHub est créé à la demande : l'app peut être créée après le démarrage (/setup).
+let client: GitHubClient | undefined;
+const getClient = (): GitHubClient => {
+  const appId = secrets.get("github_app_id");
+  const privateKey = secrets.get("github_app_pem");
+  if (!appId || !privateKey) throw new Error("App GitHub non configurée : ouvrez /setup");
+  client ??= new GitHubClient({ appId, privateKey });
+  return client;
+};
+
+const holder: { service?: ReviewService } = {};
+const app = buildServer({
+  env,
+  secrets,
+  onWebhook: (e) => holder.service!.handle(e.event, e.deliveryId, e.payload),
+});
+
+holder.service = new ReviewService({
+  env,
+  store: new ReviewStore(db),
+  providers: () => buildProviders(env),
+  getApi: async (id) => getClient().forInstallation(id),
+  botSlug: () => secrets.get("github_app_slug"),
+  log: app.log,
+});
+
+if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : aucune PR ne sera relue");
+if (buildProviders(env).length === 0) app.log.warn("Aucun fournisseur d'IA configuré (ANTHROPIC_API_KEY ou CLAUDE_CODE_OAUTH_TOKEN)");
+
+await app.listen({ port: env.PORT, host: "0.0.0.0" });

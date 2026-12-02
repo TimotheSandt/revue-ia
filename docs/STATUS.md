@@ -3,11 +3,51 @@
 Dernière mise à jour : 2026-12-02.
 
 ## Réalisé
-- Dépôt local initialisé avec `main`, `dev` et `chore/setup-methode`.
-- Méthode de travail posée : CLAUDE.md, docs/, CI, `.coderabbit.yaml`. Preuve : fichiers présents sur la branche `chore/setup-methode`.
+- Méthode de travail (PR #1 fusionnée) : CLAUDE.md, docs/, CI, `.coderabbit.yaml`.
+- M1, lot « scaffold serveur » (branche `feat/scaffold-serveur`) :
 
-## Commandes vérifiées
-Aucune : le code n'existe pas encore (Node v24.20.0, npm 11.19.0, Docker 29.1.3 disponibles sur la machine de développement).
+| ID | Preuve |
+|---|---|
+| SRV-01 | `src/server.ts` `buildServer`, `src/config/env.ts` `loadEnv` ; `tests/webhook.test.ts` (healthz), `tests/env.test.ts` |
+| SRV-03 | `src/db/index.ts` `openDb` (migrations transactionnelles, WAL) ; testé via `tests/webhook.test.ts` |
+| SEC-01 | `src/config/crypto.ts` `encrypt`/`decrypt`, `src/db/index.ts` `SecretStore` ; `tests/crypto.test.ts`, `SecretStore` dans `tests/webhook.test.ts` (base ne contient pas le clair) |
+| GH-02 | `src/github/signature.ts` `verifySignature`, route `POST /webhooks/github` ; 5 cas testés (valide, mauvaise signature, absente, 503 non configuré) |
+
+### Lot « app GitHub » (branche `feat/app-github`)
+| ID | Preuve |
+|---|---|
+| GH-01 | `src/github/manifest.ts` `buildManifest`, `registerSetupRoutes` (`/setup`, `/setup/callback`, jeton `SETUP_TOKEN`, état à usage unique) ; `tests/setup.test.ts` (permissions minimales, refus sans jeton, enregistrement chiffré des secrets, rejeu refusé) |
+| GH-03 | `src/github/app.ts` `createAppJwt` (RS256 vérifié par test), `GitHubClient` (cache du jeton d'installation, renouvellement), `InstallationApi` ; `tests/github-app.test.ts` |
+| LICENSE | MIT, choisie par l'utilisateur |
+
+### Lot « fournisseurs » (branche `feat/providers`)
+| ID | Preuve |
+|---|---|
+| PRV-01 | `src/providers/types.ts` `Provider`, `src/providers/fallback.ts` `completeWithFallback`, `src/providers/index.ts` `buildProviders` (ordre `PROVIDER_ORDER`) ; `tests/providers.test.ts` (repli, tous en échec, liste vide, ordre) |
+| PRV-02 | `src/providers/anthropic-api.ts` ; test : en-têtes, corps, coût calculé, coût null sans tarifs, erreur HTTP typée |
+| PRV-03 | `src/providers/claude-subscription.ts` (Agent SDK, `tools: []`, `maxTurns: 1`, env minimal) ; test avec faux `query` : jeton transmis, aucun secret du serveur dans l'env, échecs gérés |
+
+### Lot « pipeline de revue » (branche `feat/pipeline-revue`)
+Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
+| ID | Preuve |
+|---|---|
+| REV-01 | `src/review/service.ts` `onPullRequest` (auteur autorisé, brouillon, bot, branche cible) ; `tests/review-service.test.ts` cas paramétrés |
+| REV-02 | `src/review/context.ts` `gatherContext` (diff, fichiers complets bornés, CLAUDE.md/AGENTS.md/CONTRIBUTING.md/README.md lus sur la branche de base, arborescence) ; test « relit une PR… » vérifie la présence des consignes et du diff numéroté |
+| REV-03 | `src/review/schema.ts` `parseReviewOutput` (JSON brut, bloc de code, texte autour, défauts, rejets) ; `tests/review-units.test.ts` |
+| REV-04 | `src/review/publish.ts` `planPublication` (lignes validées contre le diff, suggestions sur lignes ajoutées, plafond 30, doublons) et `service.ts` `publish` (repli 422 en commentaire unique) ; tests correspondants |
+| REV-05 | `service.ts` `reviewPull` + `store.lastReviewedSha`/`previousFindings` ; test : `compareDiff(sha-1, sha-2)` appelé et constats précédents rappelés dans le prompt ; même commit jamais relu deux fois, livraisons rejouées ignorées |
+| REV-06 | `service.ts` `onComment` : `@slug` seul = revue forcée, texte = réponse ; ignore non-autorisés, bots, e-mails, issues sans PR ; échec signalé dans la PR ; réaction 👀 |
+| (support) | `src/review/queue.ts` (une PR à la fois, 2 revues en parallèle max), `src/review/store.ts` + migration 2 (reviews, findings, deliveries : base de WEB-07/08) |
+
+### Lot « déploiement et docs » (branche `feat/deploiement-docs`)
+| ID | Preuve |
+|---|---|
+| SRV-02 | `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`. Image construite (`docker build`, exit 0). Conteneur lancé : `/healthz` 200, webhook sans secret 503, mauvaise signature 401, webhook signé 202 puis erreur loguée « App GitHub non configurée » (câblage `index.ts` → `ReviewService` prouvé), `/setup` 401 sans bon jeton et 200 avec, processus non-root (uid 1000). `docker compose config -q` valide, `caddy validate` : « Valid configuration ». |
+| DOC-01 | `docs/INSTALLATION.md` (VPS, DNS, durcissement, Docker, config, démarrage, création de l'app, vérification, exploitation, dépannage), `README.md`, `deploy/backup.sh`. **Partiel** : jamais suivie sur un vrai VPS vierge. |
+
+## Commandes vérifiées (Node 24.20, npm 11.19)
+`npm run typecheck`, `npm run lint`, `npm test` (58 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
 
 ## Fonctionnalités
-Voir [FEATURES.md](FEATURES.md) : toutes « Absent ».
+Voir [FEATURES.md](FEATURES.md).

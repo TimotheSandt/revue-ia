@@ -1,0 +1,55 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import type { Env } from "./config/env.js";
+import type { SecretStore } from "./db/index.js";
+import { registerSetupRoutes } from "./github/manifest.js";
+import { verifySignature } from "./github/signature.js";
+
+export interface WebhookEvent {
+  event: string;
+  deliveryId: string;
+  payload: unknown;
+}
+
+export interface ServerDeps {
+  env: Env;
+  secrets: SecretStore;
+  onWebhook: (e: WebhookEvent) => void | Promise<void>;
+  fetch?: typeof fetch;
+}
+
+export function buildServer(deps: ServerDeps): FastifyInstance {
+  const app = Fastify({ trustProxy: true, bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
+
+  // Corps brut conservé : la signature HMAC porte sur les octets exacts.
+  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
+    (req as unknown as { rawBody: Buffer }).rawBody = body as Buffer;
+    try {
+      done(null, body.length ? JSON.parse(body.toString("utf8")) : {});
+    } catch (e) {
+      done(e as Error);
+    }
+  });
+
+  registerSetupRoutes(app, { env: deps.env, secrets: deps.secrets, fetch: deps.fetch });
+
+  app.get("/healthz", async () => ({ status: "ok" }));
+
+  app.post("/webhooks/github", async (req, reply) => {
+    const secret = deps.secrets.get("github_webhook_secret");
+    if (!secret) return reply.code(503).send({ error: "app GitHub non configurée" });
+    const raw = (req as unknown as { rawBody?: Buffer }).rawBody;
+    const sig = req.headers["x-hub-signature-256"];
+    if (!raw || !verifySignature(secret, raw, typeof sig === "string" ? sig : undefined)) {
+      return reply.code(401).send({ error: "signature invalide" });
+    }
+    const event = String(req.headers["x-github-event"] ?? "");
+    const deliveryId = String(req.headers["x-github-delivery"] ?? "");
+    // Réponse immédiate : GitHub coupe à 10 s, le traitement part en arrière-plan.
+    void Promise.resolve(deps.onWebhook({ event, deliveryId, payload: req.body })).catch((err) =>
+      req.log.error({ err, deliveryId }, "échec du traitement du webhook"),
+    );
+    return reply.code(202).send({ accepted: true });
+  });
+
+  return app;
+}
