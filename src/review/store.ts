@@ -20,17 +20,24 @@ export class ReviewStore {
   }
 
   /** Démarre une revue ; undefined si ce commit est déjà relu ou en cours (sauf `force`). */
-  begin(repo: string, pr: number, sha: string, trigger: string, force: boolean): number | undefined {
+  begin(repo: string, pr: number, sha: string, trigger: string, force: boolean, kind: "review" | "question" = "review"): number | undefined {
     if (!force) {
       const dup = this.db
-        .prepare("SELECT id FROM reviews WHERE repo=? AND pr_number=? AND head_sha=? AND status IN ('running','done')")
+        .prepare("SELECT id FROM reviews WHERE kind='review' AND repo=? AND pr_number=? AND head_sha=? AND status IN ('running','done')")
         .get(repo, pr, sha);
       if (dup) return undefined;
     }
     const r = this.db
-      .prepare("INSERT INTO reviews (repo, pr_number, head_sha, trigger, status) VALUES (?,?,?,?, 'running')")
-      .run(repo, pr, sha, trigger);
+      .prepare("INSERT INTO reviews (repo, pr_number, head_sha, trigger, status, kind) VALUES (?,?,?,?, 'running', ?)")
+      .run(repo, pr, sha, trigger, kind);
     return Number(r.lastInsertRowid);
+  }
+
+  /** Enregistre fournisseur, jetons et coût dès la réponse du modèle : une publication GitHub ratée ne les perd pas. */
+  recordUsage(id: number, o: { provider: string; model: string; usage: Usage }): void {
+    this.db
+      .prepare("UPDATE reviews SET provider=?, model=?, input_tokens=?, output_tokens=?, cost_usd=? WHERE id=?")
+      .run(o.provider, o.model, o.usage.inputTokens, o.usage.outputTokens, o.usage.costUsd, id);
   }
 
   finish(id: number, o: { provider: string; model: string; usage: Usage; summary: string }): void {
@@ -48,7 +55,7 @@ export class ReviewStore {
   /** Dernier commit relu avec succès pour cette PR. */
   lastReviewedSha(repo: string, pr: number): string | undefined {
     const row = this.db
-      .prepare("SELECT head_sha FROM reviews WHERE repo=? AND pr_number=? AND status='done' ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT head_sha FROM reviews WHERE kind='review' AND repo=? AND pr_number=? AND status='done' ORDER BY id DESC LIMIT 1")
       .get(repo, pr) as { head_sha: string } | undefined;
     return row?.head_sha;
   }
@@ -68,4 +75,93 @@ export class ReviewStore {
       .all(repo, pr) as { path: string; line: number; severity: string; title: string; placed: number }[];
     return rows.map((r) => ({ ...r, placed: r.placed === 1 }));
   }
+
+  // ---------- Lecture pour le site (WEB-07, WEB-08) ----------
+
+  /** Revues les plus récentes d'abord, filtrables par dépôt et statut. */
+  list(f: { repo?: string; status?: string; limit: number; offset: number }): { rows: ReviewRow[]; total: number } {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (f.repo) {
+      where.push("lower(repo) = ?");
+      args.push(f.repo.toLowerCase());
+    }
+    if (f.status) {
+      where.push("status = ?");
+      args.push(f.status);
+    }
+    const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM reviews ${w}`).get(...args) as { n: number }).n);
+    const rows = this.db
+      .prepare(`SELECT ${REVIEW_COLS} FROM reviews ${w} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...args, f.limit, f.offset) as unknown as ReviewRow[];
+    return { rows, total };
+  }
+
+  get(id: number): (ReviewRow & { findings: FindingRecord[] }) | undefined {
+    const row = this.db.prepare(`SELECT ${REVIEW_COLS} FROM reviews WHERE id = ?`).get(id) as ReviewRow | undefined;
+    if (!row) return undefined;
+    const findings = (this.db
+      .prepare("SELECT path, line, severity, title, placed FROM findings WHERE review_id = ? ORDER BY id")
+      .all(id) as { path: string; line: number; severity: string; title: string; placed: number }[]).map((r) => ({ ...r, placed: r.placed === 1 }));
+    return { ...row, findings };
+  }
+
+  repos(): string[] {
+    return (this.db.prepare("SELECT DISTINCT repo FROM reviews ORDER BY repo").all() as { repo: string }[]).map((r) => r.repo);
+  }
+
+  /**
+   * Usage agrégé depuis `since` (format SQLite « AAAA-MM-JJ HH:MM:SS », UTC ; undefined = tout).
+   * `cost` ne somme que les coûts connus, y compris ceux d'appels dont la publication a échoué ;
+   * `unknownCost` compte les appels au fournisseur sans coût (abonnement, tarifs absents).
+   */
+  usage(by: "provider" | "repo" | "month", since?: string): UsageRow[] {
+    const key = by === "provider" ? "coalesce(provider, '(aucun)')" : by === "repo" ? "repo" : "substr(started_at, 1, 7)";
+    return this.db
+      .prepare(
+        `SELECT ${key} AS key, COUNT(*) AS calls,
+           SUM(status = 'done') AS done, SUM(status = 'failed') AS failed,
+           SUM(kind = 'review') AS reviews, SUM(kind = 'question') AS questions,
+           coalesce(SUM(input_tokens), 0) AS inputTokens, coalesce(SUM(output_tokens), 0) AS outputTokens,
+           coalesce(SUM(cost_usd), 0) AS cost, SUM(provider IS NOT NULL AND cost_usd IS NULL) AS unknownCost
+         FROM reviews WHERE started_at >= ? GROUP BY key ORDER BY ${by === "month" ? "key DESC" : "calls DESC, key"}`,
+      )
+      .all(since ?? "0000") as unknown as UsageRow[];
+  }
+}
+
+const REVIEW_COLS =
+  "id, repo, pr_number AS prNumber, head_sha AS headSha, trigger, kind, status, provider, model, input_tokens AS inputTokens, output_tokens AS outputTokens, cost_usd AS costUsd, summary, error, started_at AS startedAt, finished_at AS finishedAt";
+
+export interface ReviewRow {
+  id: number;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  trigger: string;
+  kind: "review" | "question";
+  status: "running" | "done" | "failed";
+  provider: string | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+  summary: string | null;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface UsageRow {
+  key: string;
+  calls: number;
+  done: number;
+  failed: number;
+  reviews: number;
+  questions: number;
+  inputTokens: number;
+  outputTokens: number;
+  cost: number;
+  unknownCost: number;
 }

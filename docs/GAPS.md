@@ -23,6 +23,7 @@
 - M2 : passkeys en vérification d'utilisateur obligatoire (PIN ou biométrie) : une clé de sécurité sans PIN est refusée.
 - M2 : limitation de débit et défis WebAuthn en mémoire : remis à zéro au redémarrage, valables pour une seule instance.
 - M2 : mode de revue « agent » (WEB-06) non fait : il demande un clone en lecture seule et des outils de lecture confinés au clone (sinon le modèle pourrait lire `/proc/self/environ` ou la base). À traiter dans un lot dédié.
+- M2 : les essais de fournisseurs en échec avant un repli réussi ne sont pas comptés dans les coûts (seul le fournisseur qui a répondu l'est).
 - M2 : la page Dépôts interroge GitHub à chaque affichage (pas de cache) ; acceptable pour quelques installations.
 - M2 : htmx prévu par ARCHITECTURE.md non utilisé à ce stade (formulaires HTML classiques suffisent) ; à introduire seulement si une page en a besoin.
 - Prix et nom de gamme Hetzner à vérifier le jour de la location.

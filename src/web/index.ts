@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import fastifyCookie from "@fastify/cookie";
 import fastifyFormbody from "@fastify/formbody";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { Env } from "../config/env.js";
+import { type Env, sessionTtlSeconds } from "../config/env.js";
 import type { SecretStore } from "../db/index.js";
 import { CSS, esc, layout } from "./html.js";
 import { RateLimiter } from "./ratelimit.js";
@@ -59,6 +59,8 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   const origin = new URL(base).origin;
   const sessions = new SessionStore(deps.db, now);
   const authLimiter = new RateLimiter(20, 15 * 60_000, now);
+  // Budget distinct pour les retours OAuth : un départ accepté n'est jamais bloqué à son retour.
+  const callbackLimiter = new RateLimiter(20, 15 * 60_000, now);
   const mfaLimiter = new RateLimiter(20, 15 * 60_000, now);
   const cookieOpts = { httpOnly: true as const, sameSite: "lax" as const, secure: base.startsWith("https://"), path: "/" };
   const states = new Map<string, number>();
@@ -119,8 +121,8 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     return reply.code(opts.status ?? 200).type("text/html; charset=utf-8").send(layout(title, body, user, opts));
   };
 
-  const limited = (req: FastifyRequest, reply: FastifyReply): boolean => {
-    if (authLimiter.take(req.ip)) return false;
+  const limited = (req: FastifyRequest, reply: FastifyReply, limiter = authLimiter): boolean => {
+    if (limiter.take(req.ip)) return false;
     void reply.code(429).header("retry-after", "900").type("text/plain").send("Trop de tentatives, réessayez plus tard.");
     return true;
   };
@@ -159,7 +161,7 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
   });
 
   app.get("/auth/github/callback", async (req, reply) => {
-    if (limited(req, reply)) return reply;
+    if (limited(req, reply, callbackLimiter)) return reply;
     const { code, state } = req.query as { code?: string; state?: string };
     const cookieState = req.cookies[STATE_COOKIE];
     const exp = state ? states.get(state) : undefined;
@@ -173,19 +175,34 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     const clientSecret = deps.secrets.get("github_client_secret");
     if (!clientId || !clientSecret) return fail("App GitHub non configurée.", 503);
 
-    const tokRes = await f("https://github.com/login/oauth/access_token", {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json", "user-agent": "revuo" },
-      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: `${base}/auth/github/callback` }),
-    });
+    // Erreur réseau vers GitHub : page d'échec avec lien « Recommencer » (l'état OAuth est déjà consommé).
+    const unreachable = (e: unknown) => {
+      req.log.warn({ err: e instanceof Error ? e.message : e }, "GitHub injoignable pendant la connexion");
+      return fail("GitHub est injoignable, réessayez.", 502);
+    };
+    let tokRes: Response;
+    try {
+      tokRes = await f("https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json", "user-agent": "revuo" },
+        body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: `${base}/auth/github/callback` }),
+      });
+    } catch (e) {
+      return unreachable(e);
+    }
     const tok = (await tokRes.json().catch(() => ({}))) as { access_token?: string };
     if (!tokRes.ok || !tok.access_token) {
       req.log.warn({ status: tokRes.status }, "échange du code OAuth refusé");
       return fail("GitHub a refusé la connexion.", 502);
     }
-    const userRes = await f("https://api.github.com/user", {
-      headers: { authorization: `Bearer ${tok.access_token}`, accept: "application/vnd.github+json", "user-agent": "revuo" },
-    });
+    let userRes: Response;
+    try {
+      userRes = await f("https://api.github.com/user", {
+        headers: { authorization: `Bearer ${tok.access_token}`, accept: "application/vnd.github+json", "user-agent": "revuo" },
+      });
+    } catch (e) {
+      return unreachable(e);
+    }
     const user = (await userRes.json().catch(() => ({}))) as { login?: string; id?: number };
     // Le jeton utilisateur ne sert qu'à connaître l'identité : il n'est jamais conservé.
     if (!userRes.ok || !user.login || typeof user.id !== "number") return fail("Profil GitHub illisible.", 502);
@@ -194,8 +211,9 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
       req.log.warn({ login }, "connexion refusée : compte non autorisé");
       return fail("Ce compte GitHub n'est pas autorisé.", 403);
     }
-    const { id } = sessions.create(login, user.id, deps.env.SESSION_TTL_HOURS * 3_600_000, false);
-    void reply.setCookie(SESSION_COOKIE, id, { ...cookieOpts, maxAge: deps.env.SESSION_TTL_HOURS * 3600 });
+    const ttl = sessionTtlSeconds(deps.env);
+    const { id } = sessions.create(login, user.id, ttl * 1000, false);
+    void reply.setCookie(SESSION_COOKIE, id, { ...cookieOpts, maxAge: ttl });
     req.log.info({ login }, "connexion GitHub réussie");
     return reply.redirect("/login/2fa");
   });
@@ -220,11 +238,6 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     render,
     cookieOpts,
   };
-
-  app.get("/app", { preHandler: ctx.requireAuth }, async (req, reply) => {
-    const s = (req as AuthedRequest).session;
-    return render(reply, "Tableau de bord", `<p>Connecté en tant que <strong>${esc(s.login)}</strong>.</p>`, req);
-  });
 
   return ctx;
 }

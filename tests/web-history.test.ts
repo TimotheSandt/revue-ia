@@ -1,0 +1,154 @@
+import { describe, expect, it, vi } from "vitest";
+import { loadEnv } from "../src/config/env.js";
+import { openDb } from "../src/db/index.js";
+import type { InstallationApi } from "../src/github/app.js";
+import { ReviewService } from "../src/review/service.js";
+import { ReviewStore } from "../src/review/store.js";
+import { DIFF } from "./fixtures.js";
+import { Browser, enroll, makeApp, masterKey } from "./web-helpers.js";
+
+type Db = ReturnType<typeof openDb>;
+function seed(db: Db) {
+  const ins = db.prepare(
+    `INSERT INTO reviews (repo, pr_number, head_sha, trigger, status, provider, model, input_tokens, output_tokens, cost_usd, summary, error, started_at, finished_at, kind)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  );
+  // Horloge des tests : 2026-12-02 10:00 UTC.
+  ins.run("o/a", 1, "aaa111", "pull_request:opened", "done", "claude-api", "m", 1000, 200, 0.5, "Résumé <b>gras</b>", null, "2026-12-01 09:00:00", "2026-12-01 09:01:00", "review");
+  ins.run("o/a", 1, "aaa222", "mention:question", "done", "claude-api", "m", 100, 20, 0.05, "Question : pourquoi ?", null, "2026-11-28 09:00:00", null, "question");
+  ins.run("o/b", 2, "bbb111", "pull_request:opened", "done", "claude-subscription", "m", 3000, 500, null, "OK", null, "2026-11-20 09:00:00", null, "review");
+  ins.run("o/b", 3, "bbb222", "pull_request:opened", "failed", null, null, null, null, null, null, "quota <atteint>", "2026-11-30 09:00:00", null, "review");
+  ins.run("o/c", 4, "ccc111", "pull_request:opened", "done", "claude-api", "m", 10, 10, 9, "vieux", null, "2026-06-01 09:00:00", null, "review");
+  db.prepare("INSERT INTO findings (review_id, path, line, severity, title, placed) VALUES (1,'src/x.ts',3,'minor','Petit',1),(1,'src/y.ts',9,'critical','Grave',0)").run();
+}
+
+describe("ReviewStore : lecture et agrégats", () => {
+  it("liste filtrée et paginée, détail avec remarques", () => {
+    const db = openDb(":memory:");
+    seed(db);
+    const s = new ReviewStore(db);
+    expect(s.list({ limit: 2, offset: 0 })).toMatchObject({ total: 5, rows: [{ id: 5 }, { id: 4 }] });
+    expect(s.list({ repo: "O/B", limit: 10, offset: 0 }).rows.map((r) => r.id)).toEqual([4, 3]);
+    expect(s.list({ status: "failed", limit: 10, offset: 0 }).rows.map((r) => r.error)).toEqual(["quota <atteint>"]);
+    expect(s.get(1)?.findings).toHaveLength(2);
+    expect(s.get(99)).toBeUndefined();
+    expect(s.repos()).toEqual(["o/a", "o/b", "o/c"]);
+  });
+
+  it("agrège par fournisseur, dépôt et mois, avec les appels sans coût", () => {
+    const db = openDb(":memory:");
+    seed(db);
+    const s = new ReviewStore(db);
+    const p = s.usage("provider", "2026-11-02 10:00:00");
+    expect(p.find((r) => r.key === "claude-api")).toMatchObject({ calls: 2, reviews: 1, questions: 1, inputTokens: 1100, outputTokens: 220, cost: 0.55, unknownCost: 0 });
+    expect(p.find((r) => r.key === "claude-subscription")).toMatchObject({ calls: 1, cost: 0, unknownCost: 1 });
+    expect(p.find((r) => r.key === "(aucun)")).toMatchObject({ calls: 1, failed: 1 });
+    expect(s.usage("repo").map((r) => r.key).sort()).toEqual(["o/a", "o/b", "o/c"]);
+    expect(s.usage("month").map((r) => r.key)).toEqual(["2026-12", "2026-11", "2026-06"]);
+  });
+});
+
+describe("pages Historique et Coûts (WEB-07, WEB-08)", () => {
+  async function ready() {
+    const t = makeApp();
+    seed(t.db);
+    const b = new Browser(t.app);
+    await enroll(b, t.clock);
+    return { ...t, b };
+  }
+
+  it("le tableau de bord résume la semaine et le mois", async () => {
+    const { b } = await ready();
+    const r = await b.get("/app");
+    expect(r.body).toContain("Dernières revues");
+    expect(r.body).toContain("o/a");
+    expect(r.body).toMatch(/7 derniers jours : <strong>3<\/strong> appel/);
+    expect(r.body).toContain("0.5500 $");
+  });
+
+  it("l'historique se filtre et pagine, le détail échappe le contenu", async () => {
+    const { b } = await ready();
+    const all = await b.get("/app/reviews");
+    expect(all.body).toContain("5 résultat(s)");
+    expect(all.body).toContain('href="https://github.com/o/b/pull/3"');
+    const failed = await b.get("/app/reviews?status=failed");
+    expect(failed.body).toContain("1 résultat(s)");
+    expect((await b.get("/app/reviews?repo=o/c")).body).toContain("1 résultat(s)");
+    const d = await b.get("/app/reviews/1");
+    expect(d.body).toContain("Résumé &lt;b&gt;gras&lt;/b&gt;");
+    expect(d.body.indexOf("Grave")).toBeLessThan(d.body.indexOf("Petit"));
+    expect((await b.get("/app/reviews/4")).body).toContain("quota &lt;atteint&gt;");
+    expect((await b.get("/app/reviews/999")).statusCode).toBe(404);
+    expect((await b.get("/app/reviews/abc")).statusCode).toBe(404);
+  });
+
+  it("la page Coûts respecte la période", async () => {
+    const { b } = await ready();
+    const m = await b.get("/app/usage");
+    expect(m.body).toContain("claude-subscription");
+    expect(m.body).not.toContain("o/c");
+    const all = await b.get("/app/usage?period=all");
+    expect(all.body).toContain("o/c");
+    expect(all.body).toContain("9.55 $");
+    const week = await b.get("/app/usage?period=7");
+    expect(week.body).not.toContain("claude-subscription");
+    for (const p of ["toString", "__proto__", "inconnu"]) {
+      const r = await b.get(`/app/usage?period=${p}`);
+      expect(r.statusCode).toBe(200); // repli sur 30 jours
+      expect(r.body).toContain("<strong>30 jours</strong>");
+    }
+  });
+
+  it("exige la connexion complète", async () => {
+    const { app } = makeApp();
+    for (const u of ["/app", "/app/reviews", "/app/reviews/1", "/app/usage"]) expect((await new Browser(app).get(u)).headers.location).toBe("/login");
+  });
+});
+
+describe("les réponses aux mentions sont tracées sans gêner l'incrémental", () => {
+  it("enregistre la question (coût) et garde la dernière revue comme base", async () => {
+    const env = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey, ALLOWED_AUTHORS: "alice" });
+    const db = openDb(":memory:");
+    const store = new ReviewStore(db);
+    let sha = "s1";
+    const api = {
+      getPull: vi.fn(async () => ({ number: 1, title: "T", body: "", draft: false, state: "open", user: { login: "alice", type: "User" }, base: { ref: "main" }, head: { sha, ref: "f" } })),
+      getDiff: vi.fn(async () => DIFF), compareDiff: vi.fn(async () => DIFF), getFile: vi.fn(async () => undefined), listTree: vi.fn(async () => []),
+      createReview: vi.fn(async () => ({ id: 1 })), createIssueComment: vi.fn(async () => ({ id: 2 })), reactToComment: vi.fn(async () => undefined),
+    };
+    const review = JSON.stringify({ summary: "S", verdict: "comment", findings: [] });
+    const complete = vi.fn(async (r: { system: string }) => ({
+      text: r.system.includes("JSON") ? review : "Réponse.", model: "m", usage: { inputTokens: 5, outputTokens: 3, costUsd: 0.01 },
+    }));
+    const svc = new ReviewService({ env, store, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, providers: () => [{ id: "p", complete }], getApi: async () => api as unknown as InstallationApi, botSlug: () => "revuo" });
+    const ev = { action: "opened", installation: { id: 1 }, repository: { full_name: "o/r" }, pull_request: { number: 1, draft: false, user: { login: "alice", type: "User" }, base: { ref: "main" }, head: { sha: "s1" } } };
+    await svc.handle("pull_request", "d1", ev);
+    sha = "s2";
+    await svc.handle("issue_comment", "d2", {
+      action: "created", installation: { id: 1 }, repository: { full_name: "o/r" },
+      issue: { number: 1, pull_request: {} }, comment: { id: 9, body: "@revuo pourquoi ce changement ?", user: { login: "alice", type: "User" } },
+    });
+    const rows = store.list({ limit: 10, offset: 0 }).rows;
+    expect(rows[0]).toMatchObject({ kind: "question", status: "done", headSha: "s2", costUsd: 0.01 });
+    expect(rows[0]!.summary).toContain("pourquoi ce changement");
+    expect(store.lastReviewedSha("o/r", 1)).toBe("s1");
+    // Le commit s2 n'est pas considéré comme relu : la revue suivante le traite.
+    await svc.handle("pull_request", "d3", { ...ev, action: "synchronize", pull_request: { ...ev.pull_request, head: { sha: "s2" } } });
+    expect(api.createReview).toHaveBeenCalledTimes(2);
+  });
+
+  it("garde les jetons et le coût quand la publication GitHub échoue", async () => {
+    const env = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey, ALLOWED_AUTHORS: "alice" });
+    const store = new ReviewStore(openDb(":memory:"));
+    const api = {
+      getPull: vi.fn(async () => ({ number: 1, title: "T", body: "", draft: false, state: "open", user: { login: "alice", type: "User" }, base: { ref: "main" }, head: { sha: "s1", ref: "f" } })),
+      getDiff: vi.fn(async () => DIFF), compareDiff: vi.fn(async () => DIFF), getFile: vi.fn(async () => undefined), listTree: vi.fn(async () => []),
+      createReview: vi.fn(async () => { throw new Error("GitHub 500"); }), createIssueComment: vi.fn(async () => ({ id: 2 })), reactToComment: vi.fn(async () => undefined),
+    };
+    const complete = vi.fn(async () => ({ text: JSON.stringify({ summary: "S", verdict: "comment", findings: [] }), model: "m", usage: { inputTokens: 7, outputTokens: 2, costUsd: 0.05 } }));
+    const svc = new ReviewService({ env, store, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, providers: () => [{ id: "p", complete }], getApi: async () => api as unknown as InstallationApi, botSlug: () => "revuo" });
+    await expect(svc.reviewPull(1, "o/r", 1, "pull_request:opened", false)).rejects.toThrow("GitHub 500");
+    expect(store.list({ limit: 1, offset: 0 }).rows[0]).toMatchObject({ status: "failed", provider: "p", inputTokens: 7, costUsd: 0.05 });
+    expect(store.usage("provider")[0]).toMatchObject({ key: "p", failed: 1, cost: 0.05 });
+  });
+});

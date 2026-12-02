@@ -64,8 +64,16 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 
 Suites de la revue CodeRabbit de la PR #11 (11 remarques, toutes corrigées) : changement de facteur et fermeture des autres sessions dans une même transaction ; validation TOTP ou code de secours puis promotion de session dans la transaction qui vérifie que la session existe encore (course avec `reset-mfa`) ; codes de secours de 80 bits ; `reset-mfa` distingue facteurs et sessions ; `TRUST_PROXY` (adresses des proxys de confiance) au lieu de `trustProxy: true`, test « X-Forwarded-For forgé » ; `RateLimiter` à purge périodique et nombre de clés borné (nouvelles clés refusées au plafond, aucune clé suivie oubliée) ; pagination complète des installations et des dépôts (test 101 installations × 1 001 dépôts) ; une revue en file n'est ni lancée ni publiée si le dépôt a été désactivé ; « , » dans les auteurs = valeur globale ; codes TOTP refusés de façon déterministe dans les tests.
 
+### Lot « historique et coûts » (branche `feat/web-historique`)
+| ID | Preuve |
+|---|---|
+| WEB-07 | `src/review/store.ts` `ReviewStore.list`/`get`/`repos`, `src/web/history.ts` `registerHistoryPages` (`/app` tableau de bord, `/app/reviews` filtré par dépôt et statut, paginé par 50, `/app/reviews/:id` avec remarques triées par gravité). `tests/web-history.test.ts` : liste, filtres, pagination, détail, contenu échappé, 404. |
+| WEB-08 | `ReviewStore.usage` (par fournisseur, dépôt, mois ; coût connu et appels sans coût), page `/app/usage` (7, 30, 90 jours, tout). Les réponses aux mentions sont désormais tracées (migration 5, colonne `kind`) sans compter comme revue pour l'incrémental. Tests : agrégats, période, mention tracée et `lastReviewedSha` inchangé. |
+
+Suites de la revue CodeRabbit de la PR #12 (11 remarques, toutes corrigées) : jetons et coût enregistrés dès la réponse du modèle (`ReviewStore.recordUsage`), même si la publication GitHub échoue ; journaux sans chaîne de requête (`logRequest`, code et état OAuth exclus) ; budget distinct pour les retours OAuth ; GitHub injoignable → page 502 avec « Recommencer » ; `sessionTtlSeconds` (Max-Age entier) ; régénération des codes de secours et remplacement TOTP vérifient la session dans la transaction d'écriture ; `period` limité aux clés propres ; contraste des boutons en thème sombre ; branches séparées par des espaces (virgule permise dans un nom) ; saisie conservée après une erreur de validation ; test de rotation de session à la première inscription.
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (107 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (119 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
 Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités

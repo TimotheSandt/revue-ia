@@ -161,6 +161,7 @@ export class ReviewService {
         signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
       });
       for (const f of res.failures) this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
+      this.d.store.recordUsage(reviewId, { provider: res.providerId, model: res.model, usage: res.usage });
       const out = parseReviewOutput(res.text);
       const plan = planPublication(out, ctx.diff, {
         mode: s.publishMode,
@@ -204,12 +205,21 @@ export class ReviewService {
     const ctx = await gatherContext(api, repo, number);
     const s = this.settings(repo);
     const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
-    const res = await completeWithFallback(this.d.providers(), {
-      system: questionSystemPrompt(opts),
-      user: questionPrompt(ctx, question),
-      maxTokens: 4000,
-      signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
-    });
-    await api.createIssueComment(repo, number, `${res.text.trim()}\n\n<sub>${res.providerId} · ${res.model}</sub>`);
+    // Les réponses aux mentions sont tracées aussi : elles consomment le fournisseur (coûts, WEB-08).
+    const id = this.d.store.begin(repo, number, ctx.pr.head.sha, "mention:question", true, "question")!;
+    try {
+      const res = await completeWithFallback(this.d.providers(), {
+        system: questionSystemPrompt(opts),
+        user: questionPrompt(ctx, question),
+        maxTokens: 4000,
+        signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
+      });
+      this.d.store.recordUsage(id, { provider: res.providerId, model: res.model, usage: res.usage });
+      await api.createIssueComment(repo, number, `${res.text.trim()}\n\n<sub>${res.providerId} · ${res.model}</sub>`);
+      this.d.store.finish(id, { provider: res.providerId, model: res.model, usage: res.usage, summary: `Question : ${question.slice(0, 300)}` });
+    } catch (e) {
+      this.d.store.fail(id, e instanceof Error ? e.message : String(e));
+      throw e;
+    }
   }
 }

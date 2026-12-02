@@ -9,6 +9,7 @@ import {
 } from "@simplewebauthn/server";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import QRCode from "qrcode";
+import { sessionTtlSeconds } from "../config/env.js";
 import { csrfField, esc } from "./html.js";
 import { SESSION_COOKIE, type AuthedRequest, type WebContext } from "./index.js";
 import { MfaStore } from "./mfa-store.js";
@@ -50,7 +51,7 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
   const loginLimiter = new RateLimiter(10, 15 * 60_000, now);
   const challenges = new Pending<string>(now);
   const pendingTotp = new Pending<string>(now);
-  const ttlMs = deps.env.SESSION_TTL_HOURS * 3_600_000;
+  const ttl = sessionTtlSeconds(deps.env);
 
   const authed = (req: FastifyRequest) => req as AuthedRequest;
 
@@ -58,8 +59,8 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
   const promote = (req: FastifyRequest, reply: FastifyReply) => {
     const r = authed(req);
     sessions.destroy(r.sessionId);
-    const { id, session } = sessions.create(r.session.login, r.session.githubId, ttlMs, true);
-    void reply.setCookie(SESSION_COOKIE, id, { ...ctx.cookieOpts, maxAge: deps.env.SESSION_TTL_HOURS * 3600 });
+    const { id, session } = sessions.create(r.session.login, r.session.githubId, ttl * 1000, true);
+    void reply.setCookie(SESSION_COOKIE, id, { ...ctx.cookieOpts, maxAge: ttl });
     req.log.info({ login: session.login }, "second facteur validé");
     return { id, session };
   };
@@ -282,7 +283,9 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
 
   app.post("/app/security/backup-codes", { preHandler: ctx.requireAuth }, async (req, reply) => {
     const r = authed(req);
-    const codes = store.regenerateBackupCodes(r.session.login);
+    // La session a pu être révoquée (reset-mfa) depuis le contrôle d'accès : vérifiée dans la transaction d'écriture.
+    const codes = store.tx(() => (sessions.alive(r.sessionId) ? store.regenerateBackupCodes(r.session.login) : undefined));
+    if (!codes) return reply.redirect("/login");
     req.log.info({ login: r.session.login }, "codes de secours régénérés");
     return securityPage(req, reply, backupCodesPage(codes));
   });
@@ -320,10 +323,13 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     if (!secret) return reply.redirect("/app/security/totp");
     const step = verifyTotp(secret, String((req.body as { code?: unknown }).code ?? ""), now(), 0);
     if (step === undefined) return setupPage(req, reply, secret, "Code invalide, réessayez.", "/app/security/totp");
-    store.tx(() => {
+    const replaced = store.tx(() => {
+      if (!sessions.alive(r.sessionId)) return false;
       store.replaceTotp(r.session.login, secret, step);
       sessions.destroyAllFor(r.session.login, r.sessionId);
+      return true;
     });
+    if (!replaced) return reply.redirect("/login");
     pendingTotp.take(r.sessionId);
     req.log.info({ login: r.session.login }, "application TOTP remplacée");
     return securityPage(req, reply, `<p class="ok">Nouvelle application TOTP active. Les autres sessions ont été fermées.</p>`);

@@ -57,6 +57,7 @@ export function makeApp(
     const u = String(url);
     if (u === "https://github.com/login/oauth/access_token") {
       const body = JSON.parse(String(init?.body)) as { code: string; client_secret: string };
+      if (body.code === "network-down") throw new TypeError("fetch failed");
       if (body.code !== "good-code" || body.client_secret !== "client-secret") return new Response(JSON.stringify({ error: "bad_verification_code" }), { status: 200 });
       return new Response(JSON.stringify({ access_token: "gho_user" }), { status: 200 });
     }
@@ -90,8 +91,8 @@ export function wrongCode(secret: string, t: number): string {
 export const secretOf = (html: string) => /Saisie manuelle : <code>([A-Z2-7 ]+)<\/code>/.exec(html)![1]!.replace(/ /g, "");
 
 /** Première connexion complète : OAuth + inscription TOTP. Retourne le secret et les codes de secours. */
-export async function enroll(b: Browser, clock: { t: number }) {
-  await oauthLogin(b);
+export async function enroll(b: Browser, clock: { t: number }, opts: { login?: boolean } = {}) {
+  if (opts.login !== false) await oauthLogin(b);
   const page = await b.get("/login/2fa/setup");
   const secret = secretOf(page.body);
   const r = await b.post("/login/2fa/setup", { _csrf: csrfOf(page.body), code: totpNow(secret, clock.t) });
