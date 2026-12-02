@@ -1,6 +1,6 @@
 # Manques, TODO, non vérifié
 
-- M1 restant : SRV-02 (Compose + Caddy), GH-01, GH-03, REV-01..06, PRV-01..03, DOC-01.
+- M1 restant : SRV-02 (Compose + Caddy), REV-01..06, PRV-01..03, DOC-01.
 - `src/index.ts` (démarrage réel) et `npm run dev` jamais lancés avec un vrai `.env`.
 - `node:sqlite` est encore marqué expérimental par Node : à surveiller (alternative : better-sqlite3).
 - La CI n'a pas encore tourné sur ce code (première exécution sur la PR du lot).
@@ -8,3 +8,5 @@
 - Conditions d'usage d'Anthropic pour un jeton d'abonnement en automatisation à vérifier avant PRV-03.
 - Prix du VPS recommandé à confirmer le jour de la location.
 - Licence non choisie : pas de fichier LICENSE tant que l'utilisateur n'a pas tranché.
+- Le flux manifeste (`/setup`) et l'API GitHub n'ont été testés qu'avec un faux `fetch` : jamais contre github.com (à faire lors du premier déploiement).
+- PR #2 (scaffold) non fusionnée au moment de ce lot : les branches suivantes sont empilées dessus.

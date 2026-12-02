@@ -1,0 +1,59 @@
+import { createVerify, generateKeyPairSync } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { createAppJwt, GitHubClient, GitHubError } from "../src/github/app.js";
+
+const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+describe("createAppJwt", () => {
+  it("produit un JWT RS256 vérifiable avec iss et exp", () => {
+    const jwt = createAppJwt("123", privateKey, 1_700_000_000_000);
+    const [h, p, s] = jwt.split(".") as [string, string, string];
+    expect(createVerify("RSA-SHA256").update(`${h}.${p}`).verify(publicKey, Buffer.from(s, "base64url"))).toBe(true);
+    const payload = JSON.parse(Buffer.from(p, "base64url").toString());
+    expect(payload).toMatchObject({ iss: "123", iat: 1_699_999_940, exp: 1_700_000_540 });
+  });
+});
+
+describe("GitHubClient", () => {
+  it("met en cache le jeton d'installation jusqu'à son expiration", async () => {
+    let t = 1_700_000_000_000;
+    const f = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/access_tokens"))
+        return json({ token: "ghs_x", expires_at: new Date(t + 3_600_000).toISOString() }, 201);
+      return json({ ok: true });
+    });
+    const c = new GitHubClient({ appId: "1", privateKey, fetch: f as unknown as typeof fetch, now: () => t });
+    await c.request(5, "GET", "/a");
+    await c.request(5, "GET", "/b");
+    expect(f.mock.calls.filter(([u]) => String(u).endsWith("/access_tokens"))).toHaveLength(1);
+    t += 3_560_000; // à moins d'une minute de l'expiration : renouvelé
+    await c.request(5, "GET", "/c");
+    expect(f.mock.calls.filter(([u]) => String(u).endsWith("/access_tokens"))).toHaveLength(2);
+  });
+
+  it("envoie le jeton d'installation et lève GitHubError sur erreur", async () => {
+    const f = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/access_tokens")) return json({ token: "ghs_x", expires_at: new Date(Date.now() + 3_600_000).toISOString() }, 201);
+      expect((init?.headers as Record<string, string>).authorization).toBe("Bearer ghs_x");
+      return json({ message: "nope" }, 422);
+    });
+    const c = new GitHubClient({ appId: "1", privateKey, fetch: f as unknown as typeof fetch });
+    await expect(c.request(1, "POST", "/x", { body: {} })).rejects.toBeInstanceOf(GitHubError);
+  });
+
+  it("getFile renvoie undefined sur 404", async () => {
+    const f = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/access_tokens")) return json({ token: "t", expires_at: new Date(Date.now() + 3_600_000).toISOString() }, 201);
+      return json({ message: "Not Found" }, 404);
+    });
+    const api = new GitHubClient({ appId: "1", privateKey, fetch: f as unknown as typeof fetch }).forInstallation(1);
+    expect(await api.getFile("o/r", "a b/c.md", "main")).toBeUndefined();
+    expect(String(f.mock.calls[1]![0])).toContain("/contents/a%20b/c.md?ref=main");
+  });
+});

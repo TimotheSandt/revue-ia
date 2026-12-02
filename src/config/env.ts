@@ -8,6 +8,9 @@ const schema = z.object({
   MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, {
     message: "MASTER_KEY doit être 32 octets en base64",
   }),
+  APP_NAME: z.string().min(1).max(34).default("Revuo"),
+  // Jeton protégeant la page /setup (création de l'app GitHub). Absent = page désactivée.
+  SETUP_TOKEN: z.string().min(16).optional(),
   // Auteurs de PR autorisés (logins GitHub, séparés par des virgules)
   ALLOWED_AUTHORS: z
     .string()
