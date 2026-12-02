@@ -4,8 +4,10 @@ import type { Env } from "./config/env.js";
 import type { SecretStore } from "./db/index.js";
 import { registerSetupRoutes } from "./github/manifest.js";
 import { verifySignature } from "./github/signature.js";
-import { registerWeb } from "./web/index.js";
+import { registerWeb, type WebDeps } from "./web/index.js";
 import { registerMfa } from "./web/mfa.js";
+import { registerProviderPages } from "./web/providers.js";
+import { registerRepoPages } from "./web/repos.js";
 
 export interface WebhookEvent {
   event: string;
@@ -21,10 +23,14 @@ export interface ServerDeps {
   /** Base de données : active le site de configuration (/login, /app). */
   db?: DatabaseSync;
   now?: () => number;
+  listRepos?: WebDeps["listRepos"];
 }
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
-  const app = Fastify({ trustProxy: true, bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
+  const app = Fastify({
+    // Seuls les sauts ajoutés par nos proxys comptent : une valeur X-Forwarded-For forgée par le client est ignorée.
+    trustProxy: deps.env.TRUST_PROXY || false,
+    bodyLimit: 10 * 1024 * 1024, logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization"] } });
 
   // Corps brut conservé : la signature HMAC porte sur les octets exacts.
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (req, body, done) => {
@@ -39,8 +45,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   registerSetupRoutes(app, { env: deps.env, secrets: deps.secrets, fetch: deps.fetch });
 
   if (deps.db) {
-    const web = registerWeb(app, { env: deps.env, secrets: deps.secrets, db: deps.db, fetch: deps.fetch, now: deps.now });
+    const web = registerWeb(app, { env: deps.env, secrets: deps.secrets, db: deps.db, fetch: deps.fetch, now: deps.now, listRepos: deps.listRepos });
     registerMfa(app, web);
+    registerRepoPages(app, web);
+    registerProviderPages(app, web);
   }
 
   app.get("/healthz", async () => ({ status: "ok" }));

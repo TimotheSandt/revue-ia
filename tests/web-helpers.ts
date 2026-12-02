@@ -43,7 +43,11 @@ export class Browser {
 
 export const csrfOf = (html: string) => /name="_csrf" value="([^"]+)"/.exec(html)?.[1] ?? /data-csrf="([^"]+)"/.exec(html)?.[1] ?? "";
 
-export function makeApp(over: Record<string, string> = {}, clock = { t: Date.parse("2026-12-02T10:00:00Z") }) {
+export function makeApp(
+  over: Record<string, string> = {},
+  clock = { t: Date.parse("2026-12-02T10:00:00Z") },
+  extra: { listRepos?: () => Promise<{ fullName: string; private: boolean }[]> } = {},
+) {
   const db = openDb(":memory:");
   const secrets = new SecretStore(db, masterKey);
   secrets.set("github_client_id", "Iv1.client");
@@ -60,7 +64,7 @@ export function makeApp(over: Record<string, string> = {}, clock = { t: Date.par
     return new Response("not found", { status: 404 });
   };
   const env = loadEnv({ PUBLIC_URL, MASTER_KEY: masterKey, WEB_ALLOWED_LOGINS: "timothe", ...over });
-  const app = buildServer({ env, secrets, db, onWebhook: () => {}, fetch: fetchMock as typeof fetch, now: () => clock.t });
+  const app = buildServer({ env, secrets, db, onWebhook: () => {}, fetch: fetchMock as typeof fetch, now: () => clock.t, ...extra });
   return { app, db, secrets, clock, env, setUser: (u: { login: string; id: number }) => (ghUser = u) };
 }
 
@@ -73,13 +77,25 @@ export async function oauthLogin(b: Browser, code = "good-code") {
 
 export const totpNow = (secret: string, t: number) => hotp(secret, totpStep(t));
 
+/** Code à 6 chiffres bien formé mais refusé à coup sûr : absent de la fenêtre de tolérance (±1 pas). */
+export function wrongCode(secret: string, t: number): string {
+  const s = totpStep(t);
+  const valid = new Set([hotp(secret, s - 1), hotp(secret, s), hotp(secret, s + 1)]);
+  for (let i = 0; ; i++) {
+    const c = String(i).padStart(6, "0");
+    if (!valid.has(c)) return c;
+  }
+}
+
+export const secretOf = (html: string) => /Saisie manuelle : <code>([A-Z2-7 ]+)<\/code>/.exec(html)![1]!.replace(/ /g, "");
+
 /** Première connexion complète : OAuth + inscription TOTP. Retourne le secret et les codes de secours. */
 export async function enroll(b: Browser, clock: { t: number }) {
   await oauthLogin(b);
   const page = await b.get("/login/2fa/setup");
-  const secret = /Saisie manuelle : <code>([A-Z2-7 ]+)<\/code>/.exec(page.body)![1]!.replace(/ /g, "");
+  const secret = secretOf(page.body);
   const r = await b.post("/login/2fa/setup", { _csrf: csrfOf(page.body), code: totpNow(secret, clock.t) });
-  const codes = [...r.body.matchAll(/([0-9a-f]{5}-[0-9a-f]{5})/g)].map((m) => m[1]!);
+  const codes = [...r.body.matchAll(/\b([a-z2-7]{4}(?:-[a-z2-7]{4}){3})\b/g)].map((m) => m[1]!);
   return { secret, codes, response: r };
 }
 

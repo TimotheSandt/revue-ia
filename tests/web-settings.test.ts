@@ -1,0 +1,175 @@
+import { describe, expect, it, vi } from "vitest";
+import { loadEnv } from "../src/config/env.js";
+import { openDb } from "../src/db/index.js";
+import type { InstallationApi } from "../src/github/app.js";
+import { buildProviders } from "../src/providers/index.js";
+import { ReviewService } from "../src/review/service.js";
+import { RepoSettingsStore } from "../src/review/settings.js";
+import { ReviewStore } from "../src/review/store.js";
+import { providerKeysFrom } from "../src/web/providers.js";
+import { parseRepoForm } from "../src/web/repos.js";
+import { DIFF } from "./fixtures.js";
+import { Browser, csrfOf, enroll, makeApp, masterKey } from "./web-helpers.js";
+
+const baseEnv = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey, ALLOWED_AUTHORS: "alice", REVIEW_LANGUAGE: "français" });
+
+describe("formulaire de dépôt", () => {
+  it("champ vide = valeur globale, listes normalisées", () => {
+    const r = parseRepoForm({ enabled: "on", allowed_authors: "Bob, carol  dave", target_branches: "main dev", language: "", instructions: " ", publish_mode: "" });
+    expect(r.overrides).toEqual({ enabled: true, allowedAuthors: ["bob", "carol", "dave"], targetBranches: ["main", "dev"], language: null, instructions: null, publishMode: null });
+    expect(parseRepoForm({}).overrides).toMatchObject({ enabled: false, allowedAuthors: null, targetBranches: null });
+    expect(parseRepoForm({ allowed_authors: " , ," }).overrides?.allowedAuthors).toBeNull(); // pas de liste vide qui bloquerait tout
+  });
+
+  it("refuse les valeurs invalides", () => {
+    expect(parseRepoForm({ allowed_authors: "<script>" }).errors).toHaveLength(1);
+    expect(parseRepoForm({ target_branches: "a..b~1" }).errors).toHaveLength(1);
+    expect(parseRepoForm({ publish_mode: "approve" }).errors).toHaveLength(1);
+    expect(parseRepoForm({ instructions: "x".repeat(4001) }).errors).toHaveLength(1);
+  });
+});
+
+describe("réglages effectifs", () => {
+  it("surcharges par dépôt, sinon environnement, insensible à la casse", () => {
+    const s = new RepoSettingsStore(openDb(":memory:"), baseEnv);
+    expect(s.effective("o/r").allowedAuthors).toEqual(["alice"]);
+    s.save("O/R", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: "English", instructions: null, publishMode: "request-changes" });
+    expect(s.effective("o/r")).toMatchObject({ allowedAuthors: ["bob"], targetBranches: ["*"], language: "English", publishMode: "request-changes" });
+    s.reset("o/R");
+    expect(s.effective("o/r").language).toBe("français");
+  });
+});
+
+describe("le pipeline applique les réglages du dépôt (WEB-05/06)", () => {
+  function service() {
+    const db = openDb(":memory:");
+    const settings = new RepoSettingsStore(db, baseEnv);
+    const api = {
+      getPull: vi.fn(async (_r: string, n: number) => ({ number: n, title: "T", body: "B", draft: false, state: "open", user: { login: "bob", type: "User" }, base: { ref: "main" }, head: { sha: "s" + n, ref: "f" } })),
+      getDiff: vi.fn(async () => DIFF), compareDiff: vi.fn(async () => DIFF), getFile: vi.fn(async () => undefined), listTree: vi.fn(async () => []),
+      createReview: vi.fn(async () => ({ id: 1 })), createIssueComment: vi.fn(async () => ({ id: 2 })), reactToComment: vi.fn(async () => undefined),
+    };
+    const out = JSON.stringify({ summary: "S", verdict: "request_changes", findings: [{ path: "src/a.ts", line: 3, severity: "critical", title: "Bug", body: "x" }] });
+    const complete = vi.fn(async () => ({ text: out, model: "m", usage: { inputTokens: 1, outputTokens: 1, costUsd: null } }));
+    const svc = new ReviewService({
+      env: baseEnv, store: new ReviewStore(db), log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      providers: () => [{ id: "fake", complete }], getApi: async () => api as unknown as InstallationApi, botSlug: () => "revuo",
+      settings: (repo) => settings.effective(repo),
+    });
+    const ev = (n: number, login = "bob", base = "main") => ({
+      action: "opened", installation: { id: 1 }, repository: { full_name: "o/r" },
+      pull_request: { number: n, draft: false, user: { login, type: "User" }, base: { ref: base }, head: { sha: "s" + n } },
+    });
+    return { svc, settings, api, complete, ev };
+  }
+
+  it("auteurs, branches, langue, consignes et mode de publication propres au dépôt", async () => {
+    const t = service();
+    await t.svc.handle("pull_request", "d1", t.ev(1));
+    expect(t.api.createReview).not.toHaveBeenCalled(); // bob non autorisé globalement
+    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: ["dev"], language: "English", instructions: "Focus on SQL.", publishMode: "request-changes" });
+    await t.svc.handle("pull_request", "d2", t.ev(2));
+    expect(t.api.createReview).not.toHaveBeenCalled(); // branche main non relue
+    await t.svc.handle("pull_request", "d3", t.ev(3, "bob", "dev"));
+    expect(t.api.createReview).toHaveBeenCalledTimes(1);
+    const sys = (t.complete.mock.calls[0] as unknown as [{ system: string }])[0].system;
+    expect(sys).toContain("English");
+    expect(sys).toContain("Focus on SQL.");
+    expect((t.api.createReview.mock.calls[0] as unknown as [string, number, { event: string }])[2].event).toBe("REQUEST_CHANGES");
+  });
+
+  it("un dépôt désactivé n'est jamais relu, mentions comprises", async () => {
+    const t = service();
+    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
+    await t.svc.handle("pull_request", "d1", t.ev(1));
+    await t.svc.handle("issue_comment", "d2", {
+      action: "created", installation: { id: 1 }, repository: { full_name: "o/r" },
+      issue: { number: 1, pull_request: {} }, comment: { id: 5, body: "@revuo", user: { login: "bob", type: "User" } },
+    });
+    expect(t.api.createReview).not.toHaveBeenCalled();
+    expect(t.api.reactToComment).not.toHaveBeenCalled();
+  });
+
+  it("une revue en file n'est ni lancée ni publiée si le dépôt est désactivé entre-temps", async () => {
+    const t = service();
+    t.settings.save("o/r", { enabled: true, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
+    t.settings.save("o/r", { enabled: false, allowedAuthors: ["bob"], targetBranches: null, language: null, instructions: null, publishMode: null });
+    await t.svc.reviewPull(1, "o/r", 1, "pull_request:opened", false); // ce que la file exécute
+    expect(t.api.getPull).not.toHaveBeenCalled();
+    expect(t.complete).not.toHaveBeenCalled();
+    expect(t.api.createReview).not.toHaveBeenCalled();
+  });
+});
+
+describe("pages Dépôts", () => {
+  it("liste les dépôts installés, enregistre et réinitialise des réglages, échappe le contenu", async () => {
+    const listRepos = vi.fn(async () => [{ fullName: "Timothe/revuo", private: true }]);
+    const { app, clock, db } = makeApp({ ALLOWED_AUTHORS: "timothe" }, undefined, { listRepos });
+    const b = new Browser(app);
+    await enroll(b, clock);
+    const list = await b.get("/app/repos");
+    expect(list.body).toContain('href="/app/repos/Timothe/revuo"');
+    expect(list.body).toContain("Valeurs globales");
+    const page = await b.get("/app/repos/Timothe/revuo");
+    expect(page.statusCode).toBe(200);
+    const csrf = csrfOf(page.body);
+    const bad = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, allowed_authors: "pas valide!" });
+    expect(bad.statusCode).toBe(400);
+    const ok = await b.post("/app/repos/Timothe/revuo", { _csrf: csrf, enabled: "on", allowed_authors: "timothe, bob", instructions: "</textarea><script>alert(1)</script>", publish_mode: "request-changes" });
+    expect(ok.body).toContain("Réglages enregistrés");
+    expect(ok.body).not.toContain("<script>alert(1)");
+    expect(ok.body).toContain("&lt;script&gt;");
+    const s = new RepoSettingsStore(db, loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: masterKey }));
+    expect(s.effective("timothe/revuo")).toMatchObject({ allowedAuthors: ["timothe", "bob"], publishMode: "request-changes" });
+    expect((await b.get("/app/repos")).body).toContain("Réglages propres");
+    await b.post("/app/repos/Timothe/revuo/reset", { _csrf: csrf });
+    expect(s.get("timothe/revuo")).toBeUndefined();
+  });
+
+  it("signale une liste indisponible et refuse les noms de dépôt invalides", async () => {
+    const { app, clock } = makeApp({}, undefined, { listRepos: async () => { throw new Error("pas d'app"); } });
+    const b = new Browser(app);
+    await enroll(b, clock);
+    expect((await b.get("/app/repos")).body).toContain("Impossible de lister");
+    expect((await b.get("/app/repos/a..b/c%20d")).statusCode).toBe(404);
+  });
+
+  it("exige la connexion complète", async () => {
+    const { app } = makeApp();
+    expect((await new Browser(app).get("/app/repos")).headers.location).toBe("/login");
+  });
+});
+
+describe("clés des fournisseurs (WEB-09)", () => {
+  it("enregistre une clé chiffrée, ne la réaffiche jamais, la retire", async () => {
+    const { app, clock, db, secrets, env } = makeApp();
+    const b = new Browser(app);
+    await enroll(b, clock);
+    const page = await b.get("/app/providers");
+    expect(page.body).toContain("Absente");
+    const key = "sk-ant-api03-SECRET-VALUE-123";
+    const r = await b.post("/app/providers/claude-api", { _csrf: csrfOf(page.body), key });
+    expect(r.body).toContain("Clé enregistrée");
+    expect(r.body).not.toContain(key);
+    expect((await b.get("/app/providers")).body).not.toContain(key);
+    const raw = JSON.stringify(db.prepare("SELECT * FROM secrets").all());
+    expect(raw).not.toContain(key);
+    expect(providerKeysFrom(secrets)).toEqual({ anthropicApiKey: key });
+    expect(buildProviders(env, providerKeysFrom(secrets)).map((p) => p.id)).toEqual(["claude-api"]);
+    await b.post("/app/providers/claude-api/delete", { _csrf: csrfOf(page.body) });
+    expect(providerKeysFrom(secrets)).toEqual({});
+  });
+
+  it("la clé du site prime sur l'environnement ; clé invalide refusée ; CSRF exigé", async () => {
+    const { app, clock, secrets } = makeApp({ CLAUDE_CODE_OAUTH_TOKEN: "env-token-123" });
+    const b = new Browser(app);
+    await enroll(b, clock);
+    const page = await b.get("/app/providers");
+    expect(page.body).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    expect((await b.post("/app/providers/claude-subscription", { _csrf: csrfOf(page.body), key: "court" })).statusCode).toBe(400);
+    expect((await b.post("/app/providers/claude-subscription", { key: "site-token-12345" })).statusCode).toBe(403);
+    await b.post("/app/providers/claude-subscription", { _csrf: csrfOf(page.body), key: "site-token-12345" });
+    expect((await b.get("/app/providers")).body).toContain("remplace CLAUDE_CODE_OAUTH_TOKEN");
+    expect(providerKeysFrom(secrets).claudeOauthToken).toBe("site-token-12345");
+  });
+});

@@ -56,4 +56,23 @@ describe("GitHubClient", () => {
     expect(await api.getFile("o/r", "a b/c.md", "main")).toBeUndefined();
     expect(String(f.mock.calls[1]![0])).toContain("/contents/a%20b/c.md?ref=main");
   });
+
+  it("liste les dépôts de toutes les installations, page par page", async () => {
+    const f = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.endsWith("/access_tokens")) return json({ token: "t", expires_at: new Date(Date.now() + 3_600_000).toISOString() }, 201);
+      const page = Number(new URL(u).searchParams.get("page"));
+      // 101 installations : la 101e n'arrive qu'en page 2.
+      if (u.includes("/app/installations?")) return json(page === 1 ? Array.from({ length: 100 }, (_, i) => ({ id: i + 1 })) : [{ id: 101 }]);
+      // Une installation de 1 001 dépôts : 11 pages, la dernière incomplète.
+      if (page <= 10) return json({ repositories: Array.from({ length: 100 }, (_, i) => ({ full_name: `o/r${page}-${i}`, private: i === 0 })) });
+      return json({ repositories: [{ full_name: "o/last", private: false }] });
+    });
+    const client = new GitHubClient({ appId: "1", privateKey, fetch: f as unknown as typeof fetch });
+    const repos = await client.listInstallationRepos();
+    expect(new Set(repos.map((r) => r.installationId)).size).toBe(101);
+    expect(repos).toHaveLength(101 * 1001);
+    expect(repos[0]).toEqual({ fullName: "o/r1-0", installationId: 1, private: true });
+    expect(repos.at(-1)).toEqual({ fullName: "o/last", installationId: 101, private: false });
+  });
 });

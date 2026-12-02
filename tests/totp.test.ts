@@ -47,4 +47,18 @@ describe("RateLimiter", () => {
     t = 1000;
     expect(l.take("a")).toBe(true);
   });
+
+  it("borne le nombre de clés sans jamais oublier une clé suivie", () => {
+    let t = 0;
+    const l = new RateLimiter(2, 60_000, () => t, 3);
+    expect([l.take("a"), l.take("a")]).toEqual([true, true]); // a au seuil
+    l.take("b");
+    l.take("c");
+    expect(l.take("d")).toBe(false); // plafond : nouvelle clé refusée
+    expect(l.size).toBe(3);
+    expect(l.take("a")).toBe(false); // a n'a pas été oubliée : 3e essai refusé
+    t = 60_000;
+    expect(l.take("d")).toBe(true); // purge des fenêtres expirées
+    expect(l.size).toBe(1);
+  });
 });

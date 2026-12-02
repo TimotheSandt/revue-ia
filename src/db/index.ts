@@ -72,6 +72,16 @@ const MIGRATIONS: string[] = [
      created_at INTEGER NOT NULL,
      last_used_at INTEGER
    )`,
+  `CREATE TABLE repo_settings (
+     repo TEXT PRIMARY KEY,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     allowed_authors TEXT,
+     target_branches TEXT,
+     language TEXT,
+     instructions TEXT,
+     publish_mode TEXT,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   )`,
 ];
 
 export function openDb(path: string): DatabaseSync {
@@ -111,6 +121,10 @@ export class SecretStore {
          ON CONFLICT(name) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_at = datetime('now')`,
       )
       .run(name, encrypt(value, this.masterKey));
+  }
+
+  delete(name: string): void {
+    this.db.prepare("DELETE FROM secrets WHERE name = ?").run(name);
   }
 
   get(name: string): string | undefined {

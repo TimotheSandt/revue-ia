@@ -6,6 +6,7 @@ import { questionPrompt, questionSystemPrompt, systemPrompt, userPrompt } from "
 import { planPublication } from "./publish.js";
 import { KeyedQueue } from "./queue.js";
 import { parseReviewOutput } from "./schema.js";
+import { globalSettings, type RepoSettings } from "./settings.js";
 import type { ReviewStore } from "./store.js";
 
 export interface Logger {
@@ -23,6 +24,8 @@ export interface ServiceDeps {
   botSlug: () => string | undefined;
   log: Logger;
   queue?: KeyedQueue;
+  /** Réglages effectifs d'un dépôt (site) ; par défaut, les valeurs de l'environnement. */
+  settings?: (repo: string) => RepoSettings;
 }
 
 interface PullRequestPayload {
@@ -55,13 +58,16 @@ export class ReviewService {
     return this.d.env.APP_NAME;
   }
 
-  private isAllowed(login: string): boolean {
-    return this.d.env.ALLOWED_AUTHORS.includes(login.toLowerCase());
+  private settings(repo: string): RepoSettings {
+    return this.d.settings ? this.d.settings(repo) : globalSettings(this.d.env);
   }
 
-  private branchAllowed(branch: string): boolean {
-    const t = this.d.env.TARGET_BRANCHES;
-    return t.includes("*") || t.includes(branch);
+  private isAllowed(login: string, s: RepoSettings): boolean {
+    return s.allowedAuthors.includes(login.toLowerCase());
+  }
+
+  private branchAllowed(branch: string, s: RepoSettings): boolean {
+    return s.targetBranches.includes("*") || s.targetBranches.includes(branch);
   }
 
   /** Point d'entrée des webhooks. Retourne quand le traitement est terminé. */
@@ -81,10 +87,12 @@ export class ReviewService {
     const pr = p.pull_request;
     const repo = p.repository.full_name;
     const skip = (reason: string) => this.d.log.info({ repo, pr: pr.number, reason }, "PR ignorée");
+    const s = this.settings(repo);
+    if (!s.enabled) return skip("dépôt désactivé");
     if (pr.draft) return skip("brouillon");
     if (pr.user.type === "Bot") return skip("auteur bot");
-    if (!this.isAllowed(pr.user.login)) return skip(`auteur non autorisé (${pr.user.login})`);
-    if (!this.branchAllowed(pr.base.ref)) return skip(`branche cible ${pr.base.ref}`);
+    if (!this.isAllowed(pr.user.login, s)) return skip(`auteur non autorisé (${pr.user.login})`);
+    if (!this.branchAllowed(pr.base.ref, s)) return skip(`branche cible ${pr.base.ref}`);
     await this.queue.enqueue(`${repo}#${pr.number}`, () =>
       this.reviewPull(p.installation!.id, repo, pr.number, "pull_request:" + p.action, false),
     );
@@ -99,13 +107,16 @@ export class ReviewService {
     const mention = new RegExp(`(^|[^\\w@])@${slug.replace(/[^\w-]/g, "")}(\\[bot\\])?\\b`, "i");
     if (!mention.test(p.comment.body)) return;
     const repo = p.repository.full_name;
-    if (!this.isAllowed(p.comment.user.login)) {
+    const s = this.settings(repo);
+    if (!s.enabled) return;
+    if (!this.isAllowed(p.comment.user.login, s)) {
       this.d.log.info({ repo, user: p.comment.user.login }, "mention d'un utilisateur non autorisé ignorée");
       return;
     }
     const text = p.comment.body.replace(mention, " ").trim();
     const installationId = p.installation.id;
     await this.queue.enqueue(`${repo}#${number}`, async () => {
+      if (!this.settings(repo).enabled) return; // désactivé pendant l'attente
       const api = await this.d.getApi(installationId);
       await api.reactToComment(repo, p.comment.id, "eyes").catch(() => undefined);
       try {
@@ -125,6 +136,11 @@ export class ReviewService {
 
   /** Revue complète ou incrémentale d'une PR, puis publication. */
   async reviewPull(installationId: number, repo: string, number: number, trigger: string, force: boolean): Promise<void> {
+    // Le dépôt a pu être désactivé pendant l'attente dans la file : rien n'est appelé ni publié.
+    if (!this.settings(repo).enabled) {
+      this.d.log.info({ repo, number }, "dépôt désactivé depuis la mise en file, revue abandonnée");
+      return;
+    }
     const api = await this.d.getApi(installationId);
     const pr = await api.getPull(repo, number);
     const sha = pr.head.sha;
@@ -136,7 +152,8 @@ export class ReviewService {
     try {
       const since = this.d.store.lastReviewedSha(repo, number);
       const ctx = await gatherContext(api, repo, number, { since, pr });
-      const opts = { language: this.d.env.REVIEW_LANGUAGE, instructions: this.d.env.REVIEW_INSTRUCTIONS, botName: this.botName };
+      const s = this.settings(repo);
+      const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
       const res = await completeWithFallback(this.d.providers(), {
         system: systemPrompt(opts),
         user: userPrompt(ctx, this.d.store.previousFindings(repo, number)),
@@ -146,7 +163,7 @@ export class ReviewService {
       for (const f of res.failures) this.d.log.warn({ provider: f.providerId, message: f.message }, "fournisseur en échec, repli");
       const out = parseReviewOutput(res.text);
       const plan = planPublication(out, ctx.diff, {
-        mode: this.d.env.REVIEW_MODE,
+        mode: s.publishMode,
         sha,
         model: res.model,
         provider: res.providerId,
@@ -185,7 +202,8 @@ export class ReviewService {
 
   private async answer(api: InstallationApi, repo: string, number: number, question: string): Promise<void> {
     const ctx = await gatherContext(api, repo, number);
-    const opts = { language: this.d.env.REVIEW_LANGUAGE, instructions: this.d.env.REVIEW_INSTRUCTIONS, botName: this.botName };
+    const s = this.settings(repo);
+    const opts = { language: s.language, instructions: s.instructions, botName: this.botName };
     const res = await completeWithFallback(this.d.providers(), {
       system: questionSystemPrompt(opts),
       user: questionPrompt(ctx, question),
