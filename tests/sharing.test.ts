@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Credentials, instanceSecretName, userSecretName } from "../src/accounts/credentials.js";
-import { monthStart, ShareStore, withinLimits } from "../src/accounts/shares.js";
+import { monthStart, withinLimits } from "../src/accounts/shares.js";
 import { loadEnv } from "../src/config/env.js";
 import { openDb, SecretStore } from "../src/db/index.js";
 import type { InstallationApi } from "../src/github/app.js";
