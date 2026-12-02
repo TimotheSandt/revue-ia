@@ -88,6 +88,17 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE repo_settings ADD COLUMN review_strategy TEXT`,
   // PRV-08 : ordre de repli des fournisseurs propre au dépôt (tableau JSON d'identifiants), NULL = PROVIDER_ORDER.
   `ALTER TABLE repo_settings ADD COLUMN provider_order TEXT`,
+  // USR-01 : comptes du site. github_id fait foi ; decided_by = 'env' pour un compte créé depuis .env.
+  `CREATE TABLE users (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     login TEXT NOT NULL UNIQUE,
+     github_id INTEGER UNIQUE,
+     role TEXT NOT NULL CHECK (role IN ('admin','member')),
+     status TEXT NOT NULL CHECK (status IN ('pending','active','suspended','rejected')),
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     decided_at TEXT,
+     decided_by TEXT
+   )`,
 ];
 
 export function openDb(path: string): DatabaseSync {
