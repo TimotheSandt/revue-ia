@@ -37,6 +37,13 @@ const schema = z.object({
     .string()
     .default("")
     .transform((v) => v.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  // Comptes GitHub autorisés à se connecter au site (séparés par des virgules). Vide = site fermé.
+  WEB_ALLOWED_LOGINS: z
+    .string()
+    .default("")
+    .transform((v) => v.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  // Durée de vie d'une session du site
+  SESSION_TTL_HOURS: z.coerce.number().positive().max(24 * 30).default(12),
 });
 
 export type Env = z.infer<typeof schema>;

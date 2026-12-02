@@ -25,6 +25,7 @@ const holder: { service?: ReviewService } = {};
 const app = buildServer({
   env,
   secrets,
+  db,
   onWebhook: (e) => holder.service!.handle(e.event, e.deliveryId, e.payload),
 });
 
@@ -37,6 +38,7 @@ holder.service = new ReviewService({
   log: app.log,
 });
 
+if (env.WEB_ALLOWED_LOGINS.length === 0) app.log.warn("WEB_ALLOWED_LOGINS est vide : personne ne peut se connecter au site");
 if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : aucune PR ne sera relue");
 if (buildProviders(env).length === 0) app.log.warn("Aucun fournisseur d'IA configuré (ANTHROPIC_API_KEY ou CLAUDE_CODE_OAUTH_TOKEN)");
 
