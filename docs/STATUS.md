@@ -69,8 +69,8 @@ Preuves avec faux GitHub et faux fournisseur (aucun appel réel).
 | WEB-08 | `ReviewStore.usage` (par fournisseur, dépôt, mois ; coût connu et appels sans coût), page `/app/usage` (7, 30, 90 jours, tout). Les réponses aux mentions sont désormais tracées (migration 5, colonne `kind`) sans compter comme revue pour l'incrémental. Tests : agrégats, période, mention tracée et `lastReviewedSha` inchangé. |
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (106 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
-`npm run dev` et le démarrage réel du serveur : non vérifiés (voir GAPS.md).
+`npm run typecheck`, `npm run lint`, `npm test` (111 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
 Voir [FEATURES.md](FEATURES.md).

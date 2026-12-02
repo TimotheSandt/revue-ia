@@ -45,6 +45,11 @@ export class SessionStore {
     return { login: row.login, githubId: row.github_id, csrf: row.csrf, mfaOk: row.mfa_ok === 1, expiresAt: row.expires_at };
   }
 
+  /** La session existe-t-elle encore (non révoquée, non expirée) ? */
+  alive(id: string): boolean {
+    return this.get(id) !== undefined;
+  }
+
   destroy(id: string): void {
     this.db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(hash(id));
   }
