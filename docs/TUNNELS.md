@@ -9,7 +9,7 @@ Revuo tourne sur un VPS ; votre carte graphique est chez vous, derrière une box
 | Prérequis | Compte Tailscale gratuit | Domaine géré par Cloudflare, compte gratuit |
 | Variables Revuo | `OLLAMA_BASE_URL=http://100.x.y.z:11434/v1` | `OLLAMA_BASE_URL=https://ollama.example.com/v1` + `OLLAMA_EXTRA_HEADERS` |
 
-Tout ce qui suit vaut aussi pour vLLM (port 8000 par défaut) avec `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_MODEL`, `OPENAI_COMPAT_API_KEY` et `OPENAI_COMPAT_EXTRA_HEADERS`.
+Tout ce qui suit vaut aussi pour vLLM (port 8000 par défaut) avec `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_MODEL`, `OPENAI_COMPAT_API_KEY` et `OPENAI_COMPAT_EXTRA_HEADERS` ; dans ce cas, l'identifiant à mettre dans l'ordre est `openai-compatible` (ex. `PROVIDER_ORDER=openai-compatible,claude-api`), pas `ollama`.
 
 Les revues passent par Internet en clair seulement si vous le voulez : les deux options chiffrent le trajet. Elles transportent le code de vos PR : la machine qui fait tourner le modèle le voit.
 
@@ -40,21 +40,35 @@ vLLM : lancez-le avec une clé, `vllm serve <modèle> --api-key <clé-longue> --
    ```
 3. **Ollama n'écoute que sur 127.0.0.1 par défaut** : `OLLAMA_HOST=0.0.0.0:11434` (étape 2 ci-dessus) le rend joignable par Tailscale. Ollama n'a pas d'authentification : bloquez le port 11434 sur tout sauf Tailscale avec le pare-feu de la machine locale, par exemple sous Linux :
    ```bash
+   sudo ufw status numbered     # UFW est souvent inactif après installation ; repérez toute règle qui autorise déjà 11434
+   sudo ufw allow OpenSSH       # avant d'activer UFW si vous administrez cette machine par SSH
    sudo ufw allow in on tailscale0 to any port 11434 proto tcp
    sudo ufw deny 11434/tcp
+   sudo ufw enable
+   sudo ufw status numbered     # la règle tailscale0 doit précéder le refus, aucune autre règle ne doit autoriser 11434
    ```
-   Sous Windows : règle entrante du pare-feu limitée à la plage `100.64.0.0/10`.
-4. **Limitez ce que le VPS peut joindre** (recommandé) : dans la console Tailscale, « Access controls », n'autorisez le VPS qu'à joindre le port 11434 de votre machine. Exemple de règle, avec les étiquettes `tag:revuo` (VPS) et `tag:gpu` (machine locale) déclarées dans `tagOwners` :
+   UFW applique la première règle qui correspond : supprimez (`sudo ufw delete <numéro>`) toute autorisation plus large placée avant. Vérifiez ensuite depuis un autre appareil du réseau local que `curl http://<ip-locale>:11434/v1/models` échoue, et depuis le VPS que `curl http://100.x.y.z:11434/v1/models` répond.
+   Sous Windows : règle entrante du pare-feu limitée à la plage `100.64.0.0/10`, et aucune autre règle qui autorise Ollama sur les réseaux privés ou publics.
+4. **Limitez ce que le VPS peut joindre** (recommandé) : un nouveau tailnet autorise toutes les connexions entre ses appareils, et ajouter une règle ne retire pas cette autorisation. Dans la console Tailscale, « Access controls » :
+   - attribuez l'étiquette `tag:revuo` au VPS et `tag:gpu` à la machine locale (page « Machines », « Edit ACL tags »), après les avoir déclarées dans `tagOwners` ;
+   - **remplacez** la règle par défaut (`"src": ["*"], "dst": ["*:*"]`) par des règles précises : la vôtre pour vos appareils personnels, et pour le VPS seulement :
    ```json
-   { "action": "accept", "src": ["tag:revuo"], "dst": ["tag:gpu:11434"] }
+   {
+     "tagOwners": { "tag:revuo": ["autogroup:admin"], "tag:gpu": ["autogroup:admin"] },
+     "acls": [
+       { "action": "accept", "src": ["autogroup:member"], "dst": ["*:*"] },
+       { "action": "accept", "src": ["tag:revuo"], "dst": ["tag:gpu:11434"] }
+     ]
+   }
    ```
+   Vérifiez ensuite depuis le VPS que `tailscale ping` vers un autre de vos appareils échoue et que le port 11434 de la machine locale répond.
 5. **Dans `deploy/.env` du VPS** :
    ```env
    OLLAMA_BASE_URL=http://100.x.y.z:11434/v1
    OLLAMA_MODEL=qwen2.5-coder:14b
    PROVIDER_ORDER=ollama,claude-api
    ```
-   Utilisez l'adresse IP, pas le nom MagicDNS : le conteneur ne passe pas forcément par le résolveur de Tailscale. Le trafic du conteneur sort par le VPS, qui le route vers Tailscale : aucun réglage Docker n'est nécessaire.
+   Utilisez l'adresse IP, pas le nom MagicDNS : le conteneur ne passe pas forcément par le résolveur de Tailscale. Le trafic du conteneur sort par le VPS, qui le route vers Tailscale : en général aucun réglage Docker n'est nécessaire. Exception : si le filtrage avec état de Tailscale est actif sur le VPS, le VPS joint Ollama mais pas le conteneur (voir Dépannage).
 6. `cd deploy && docker compose up -d`, puis vérifiez depuis le conteneur :
    ```bash
    docker compose exec app node -e "fetch(process.env.OLLAMA_BASE_URL + '/models').then(r => r.text()).then(console.log)"
@@ -63,20 +77,23 @@ vLLM : lancez-le avec une clé, `vllm serve <modèle> --api-key <clé-longue> --
 ## Option B : Cloudflare Tunnel
 À choisir si vous ne voulez rien installer sur le VPS ou si votre domaine est déjà chez Cloudflare. Le modèle reçoit une URL publique : **protégez-la par Cloudflare Access**, sinon n'importe qui peut utiliser votre carte graphique.
 
-1. **Sur la machine locale** : installez `cloudflared` (developers.cloudflare.com, « Downloads »). Dans le tableau de bord Cloudflare Zero Trust : « Networks » → « Tunnels » → « Create a tunnel » (type Cloudflared), nommez-le `revuo-ollama`, copiez la commande d'installation proposée et lancez-la (elle installe le service avec son jeton).
-2. Dans le tunnel, « Public hostname » : sous-domaine `ollama`, domaine `example.com`, service `HTTP` → `localhost:11434`. Ici Ollama reste sur `127.0.0.1`, n'ajoutez pas `OLLAMA_HOST`.
+Protégez l'URL **avant** de la publier : sinon Ollama est accessible à tous entre la publication et la création de la politique.
+
+1. **Jeton de service** : dans le tableau de bord Cloudflare Zero Trust, « Access » → « Service auth » → « Service Tokens » → créez un jeton `revuo`. Copiez le « Client ID » complet (il se termine par `.access`) et le « Client Secret » (montré une seule fois).
+2. **Application Access** : « Access » → « Applications » → « Add an application » (Self-hosted) sur `ollama.example.com`, avec une politique d'action **Service Auth** qui inclut ce jeton.
+3. **Tunnel, sur la machine locale** : installez `cloudflared` (developers.cloudflare.com, « Downloads »). « Networks » → « Tunnels » → « Create a tunnel » (type Cloudflared), nommez-le `revuo-ollama`, copiez la commande d'installation proposée et lancez-la (elle installe le service avec son jeton).
+4. Dans le tunnel, « Public hostname » : sous-domaine `ollama`, domaine `example.com`, service `HTTP` → `localhost:11434`. Ici Ollama reste sur `127.0.0.1`, n'ajoutez pas `OLLAMA_HOST`.
    - Ollama refuse les requêtes dont l'en-tête `Host` n'est pas local : dans « Additional application settings » → « HTTP Settings », mettez « HTTP Host Header » à `localhost:11434`.
-3. **Protéger l'URL** : « Access » → « Service auth » → « Service Tokens » → créez un jeton `revuo` et copiez l'identifiant et le secret (le secret n'est montré qu'une fois). Puis « Access » → « Applications » → « Add an application » (Self-hosted) sur `ollama.example.com`, avec une politique d'action **Service Auth** qui inclut ce jeton.
-4. Vérifiez qu'une requête sans jeton est refusée et qu'avec il passe :
+5. Vérifiez qu'une requête sans jeton est refusée et qu'avec il passe :
    ```bash
    curl -i https://ollama.example.com/v1/models                       # 403 ou page de connexion
    curl -H "CF-Access-Client-Id: <id>" -H "CF-Access-Client-Secret: <secret>" https://ollama.example.com/v1/models
    ```
-5. **Dans `deploy/.env` du VPS** :
+6. **Dans `deploy/.env` du VPS** (même `<id>`, complet, que dans le `curl` ci-dessus) :
    ```env
    OLLAMA_BASE_URL=https://ollama.example.com/v1
    OLLAMA_MODEL=qwen2.5-coder:14b
-   OLLAMA_EXTRA_HEADERS={"CF-Access-Client-Id":"<id>.access","CF-Access-Client-Secret":"<secret>"}
+   OLLAMA_EXTRA_HEADERS={"CF-Access-Client-Id":"<id>","CF-Access-Client-Secret":"<secret>"}
    PROVIDER_ORDER=ollama,claude-api
    ```
    `OLLAMA_EXTRA_HEADERS` est un objet JSON sur une ligne ; ces valeurs sont des secrets (fichier `.env` en `chmod 600`, jamais dans le dépôt).
@@ -87,7 +104,8 @@ Une revue appelée pendant que votre machine dort échoue sur `ollama` (« injoi
 ## Dépannage
 | Symptôme | Cause probable |
 |---|---|
-| `[ollama] injoignable : fetch failed` | Machine éteinte, Tailscale déconnecté (`tailscale status`), Ollama encore sur 127.0.0.1 (option A), ou pare-feu local |
+| `[ollama] injoignable (ECONNREFUSED, ETIMEDOUT…)` | Machine éteinte, Tailscale déconnecté (`tailscale status`), Ollama encore sur 127.0.0.1 (option A), ou pare-feu local |
+| Le VPS joint Ollama (`curl http://100.x.y.z:11434/v1/models`) mais pas le conteneur | Filtrage avec état de Tailscale sur le VPS : `sudo iptables -L -v` (chaîne `ts-forward`, paquets rejetés depuis le réseau Docker), `tailscale netcheck` pour le routage. Désactivez-le avec `sudo tailscale set --stateful-filtering=false`, en gardant les règles d'accès restrictives de l'étape 4 |
 | `HTTP 403` avec Cloudflare | Jeton de service absent, faux, ou non inclus dans la politique de l'application Access |
 | `HTTP 530` ou `502` avec Cloudflare | Tunnel arrêté (`cloudflared` ne tourne plus) ou Ollama arrêté |
 | `HTTP 404 … model … not found` | `OLLAMA_MODEL` ne correspond à aucun modèle de `ollama list` |

@@ -41,6 +41,13 @@ const headersJson = z
       ctx.addIssue({ code: "custom", message: "objet JSON de chaînes, noms d'en-tête en lettres, chiffres et tirets" });
       return z.NEVER;
     }
+    try {
+      new Headers(parsed as Record<string, string>); // refuse ce que fetch refuserait (NUL, caractères hors Latin-1…)
+    } catch {
+      // Message sans la valeur, qui peut être un secret.
+      ctx.addIssue({ code: "custom", message: "valeur d'en-tête refusée par fetch (caractère de contrôle ou hors Latin-1)" });
+      return z.NEVER;
+    }
     return parsed as Record<string, string>;
   });
 

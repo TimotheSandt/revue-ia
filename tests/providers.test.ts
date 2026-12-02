@@ -232,7 +232,7 @@ describe("en-têtes supplémentaires des fournisseurs locaux (DOC-02)", () => {
         OLLAMA_EXTRA_HEADERS: '{"CF-Access-Client-Id":"id","CF-Access-Client-Secret":"secret"}',
       });
       await buildProviders(env)[0]!.complete(req);
-      expect(sent(f).headers).toMatchObject({ "CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "secret", "content-type": "application/json" });
+      expect(sent(f).headers).toMatchObject({ "cf-access-client-id": "id", "cf-access-client-secret": "secret", "content-type": "application/json" });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -247,12 +247,26 @@ describe("OpenRouter : en-tête X-Title", () => {
       const mk = (APP_NAME: string) =>
         buildProviders(loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64"), APP_NAME, PROVIDER_ORDER: "openrouter", OPENROUTER_API_KEY: "k", OPENROUTER_MODEL: "a/b" }))[0]!;
       await mk("Revuo").complete(req);
-      expect(sent(f).headers["X-Title"]).toBe("Revuo");
+      expect(sent(f).headers["x-title"]).toBe("Revuo");
       f.mockClear();
       await mk("Revuo – équipe").complete(req);
-      expect(sent(f).headers["X-Title"]).toBeUndefined();
+      expect(sent(f).headers["x-title"]).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }
   });
 });
+
+describe("en-têtes configurés : noms normalisés avant fusion", () => {
+  it("la clé API remplace un Authorization configuré, un Content-Type configuré remplace le défaut, sans doublon de casse", async () => {
+    const f = mockFetch({ choices: [{ message: { content: "ok" } }] });
+    const p = new OpenAiCompatibleProvider({
+      id: "openai-compatible", baseUrl: "http://h/v1", model: "m", apiKey: "k",
+      headers: { Authorization: "Basic xyz", "Content-Type": "application/json; charset=utf-8", "CF-Access-Client-Id": "id" },
+      fetch: f as unknown as typeof fetch,
+    });
+    await p.complete(req);
+    expect(sent(f).headers).toEqual({ authorization: "Bearer k", "content-type": "application/json; charset=utf-8", "cf-access-client-id": "id" });
+  });
+});
+

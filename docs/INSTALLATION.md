@@ -158,7 +158,7 @@ Restaurer : `docker compose down`, remplacer `/data/revuo.sqlite` dans le volume
 | Aucune revue, log « auteur non autorisé » | Ajoutez le login dans `ALLOWED_AUTHORS`, `docker compose up -d` |
 | Log « Aucun fournisseur d'IA configuré » | Aucun fournisseur de `PROVIDER_ORDER` n'est utilisable : renseignez une clé (et le modèle s'il en faut). Les dépôts qui ont leur propre ordre (page **Dépôts**) ne dépendent pas de `PROVIDER_ORDER` |
 | « Configuration invalide : PROVIDER_ORDER… identifiant inconnu » | Corrigez l'orthographe : identifiants listés dans la section « Autres fournisseurs d'IA » |
-| Revue en échec « [ollama] injoignable » | Le serveur local ou le tunnel est coupé, ou `OLLAMA_BASE_URL` est faux : [TUNNELS.md](TUNNELS.md), section Dépannage |
+| Revue en échec « [ollama] injoignable (…) » | Le serveur local ou le tunnel est coupé, ou `OLLAMA_BASE_URL` est faux : [TUNNELS.md](TUNNELS.md), section Dépannage |
 | Revue échoue avec le jeton d'abonnement | Jeton expiré ou quota atteint : régénérez-le ou ajoutez la clé API en repli |
 | Connexion au site : « Ce compte GitHub n'est pas autorisé » | Ajoutez le login dans `WEB_ALLOWED_LOGINS`, `docker compose up -d` |
 | GitHub affiche « redirect_uri is not associated » | Ajoutez la Callback URL de l'étape 8 dans les réglages de l'app |

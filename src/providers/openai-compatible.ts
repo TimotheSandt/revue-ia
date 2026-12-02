@@ -47,7 +47,9 @@ export class OpenAiCompatibleProvider implements Provider {
 
   async complete(req: CompleteRequest): Promise<CompleteResult> {
     const url = `${this.o.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-    const headers: Record<string, string> = { "content-type": "application/json", ...this.o.headers };
+    // Noms en minuscules avant fusion : fetch ignore la casse et joindrait sinon deux valeurs (« Authorization » + « authorization »).
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    for (const [k, v] of Object.entries(this.o.headers ?? {})) headers[k.toLowerCase()] = v;
     if (this.o.apiKey) headers.authorization = `Bearer ${this.o.apiKey}`;
     let res: Response;
     try {

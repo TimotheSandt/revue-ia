@@ -33,5 +33,7 @@ describe("loadEnv", () => {
     expect(() => loadEnv({ ...base, OPENAI_COMPAT_EXTRA_HEADERS: '{"X-A":"1\\r\\nX-B: 2"}' })).toThrow(/OPENAI_COMPAT_EXTRA_HEADERS/);
     expect(() => loadEnv({ ...base, OPENAI_COMPAT_EXTRA_HEADERS: '{"bad name":"v"}' })).toThrow(/OPENAI_COMPAT_EXTRA_HEADERS/);
     expect(() => loadEnv({ ...base, OPENAI_COMPAT_EXTRA_HEADERS: '["a"]' })).toThrow(/OPENAI_COMPAT_EXTRA_HEADERS/);
+    expect(() => loadEnv({ ...base, OLLAMA_EXTRA_HEADERS: '{"X-Test":"secret-\\u0000"}' })).toThrow(/OLLAMA_EXTRA_HEADERS.*refusée par fetch/);
+    expect(() => loadEnv({ ...base, OLLAMA_EXTRA_HEADERS: '{"X-Test":"secret-\\u0000"}' })).not.toThrow(/secret-/);
   });
 });
