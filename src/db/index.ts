@@ -1,0 +1,59 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { decrypt, encrypt } from "../config/crypto.js";
+
+const MIGRATIONS: string[] = [
+  `CREATE TABLE secrets (
+     name TEXT PRIMARY KEY,
+     value_encrypted TEXT NOT NULL,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   )`,
+];
+
+export function openDb(path: string): DatabaseSync {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  db.exec("CREATE TABLE IF NOT EXISTS migrations (id INTEGER PRIMARY KEY)");
+  const done = new Set(
+    (db.prepare("SELECT id FROM migrations").all() as { id: number }[]).map((r) => r.id),
+  );
+  MIGRATIONS.forEach((sql, id) => {
+    if (done.has(id)) return;
+    db.exec("BEGIN");
+    try {
+      db.exec(sql);
+      db.prepare("INSERT INTO migrations (id) VALUES (?)").run(id);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  });
+  return db;
+}
+
+/** Stockage de secrets chiffrés au repos. */
+export class SecretStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly masterKey: string,
+  ) {}
+
+  set(name: string, value: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO secrets (name, value_encrypted) VALUES (?, ?)
+         ON CONFLICT(name) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_at = datetime('now')`,
+      )
+      .run(name, encrypt(value, this.masterKey));
+  }
+
+  get(name: string): string | undefined {
+    const row = this.db.prepare("SELECT value_encrypted FROM secrets WHERE name = ?").get(name) as
+      | { value_encrypted: string }
+      | undefined;
+    return row ? decrypt(row.value_encrypted, this.masterKey) : undefined;
+  }
+}

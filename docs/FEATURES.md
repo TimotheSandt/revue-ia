@@ -5,12 +5,12 @@ Statut : Absent / Partiel / Fait. « Fait » exige une preuve (fichier, symbole,
 ## M1 : serveur, app GitHub, Claude
 | ID | Fonctionnalité | Statut |
 |---|---|---|
-| SRV-01 | Serveur Fastify, config validée, `/healthz` | Absent |
+| SRV-01 | Serveur Fastify, config validée, `/healthz` | Fait |
 | SRV-02 | Docker Compose + Caddy HTTPS automatique | Absent |
-| SRV-03 | SQLite + migrations | Absent |
-| SEC-01 | Chiffrement des secrets au repos (AES-256-GCM) | Absent |
+| SRV-03 | SQLite + migrations | Fait |
+| SEC-01 | Chiffrement des secrets au repos (AES-256-GCM) | Fait |
 | GH-01 | Manifeste de création de l'app en un clic, permissions minimales | Absent |
-| GH-02 | Réception webhooks avec vérification HMAC | Absent |
+| GH-02 | Réception webhooks avec vérification HMAC | Fait |
 | GH-03 | Jetons d'installation et client API | Absent |
 | REV-01 | Filtre auteur autorisé et branche cible | Absent |
 | REV-02 | Contexte : diff, fichiers liés, structure, CLAUDE.md/README | Absent |
