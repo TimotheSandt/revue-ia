@@ -31,7 +31,8 @@ export class Browser {
 
   private absorb(r: LightMyRequestResponse) {
     for (const c of r.cookies as { name: string; value: string; maxAge?: number; expires?: Date }[]) {
-      const expired = c.value === "" || c.maxAge === 0 || (c.expires && c.expires.getTime() < Date.now());
+      // Comme un navigateur (RFC 6265) : Max-Age prime sur Expires ; la valeur seule ne fait pas expirer.
+      const expired = c.maxAge !== undefined ? c.maxAge <= 0 : c.expires !== undefined && c.expires.getTime() <= Date.now();
       if (expired) this.cookies.delete(c.name);
       else this.cookies.set(c.name, c.value);
     }

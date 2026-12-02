@@ -79,8 +79,12 @@ Suites de la revue CodeRabbit de la PR #12 (11 remarques, toutes corrigées) : j
 
 Suites de la revue CodeRabbit de la PR #13 (4 remarques, toutes corrigées) : recherche par expression régulière exécutée dans un worker arrêté après 2 s (`SEARCH_WORKER`, motif à retours arrière exponentiels sans blocage du serveur, test `(a+)+$`) ; contenu refusé s'il dépasse le budget de lecture restant, sans entrer dans le cache ; ligne seule plus longue que la limite tronquée, la reprise avance à la ligne suivante ; réponse de l'agent validée par `parseReviewOutput` avant de quitter le repli (texte non conforme → mode simple).
 
+Suites de la revue CodeRabbit de la PR #15 (jalon → dev, 14 remarques ; 13 corrigées, 1 reportée dans GAPS) : installation GitHub suspendue ou supprimée ignorée dans la liste des dépôts (test 403/502) ; identifiant du mode agent choisi selon `PROVIDER_ORDER` (`agentCredentials`, test) ; temps de téléchargement exclu du budget de recherche (test) ; l'agent n'a que 60 % du délai de revue (`AGENT_TIME_SHARE`), le mode simple garde le reste (test) ; tableau de bord et page Coûts parlent de « tentatives » et décrivent le coût estimé de l'abonnement ; cookie d'état OAuth conservé si le retour vient d'un autre onglet (test) ; cookie de session posé seulement après la transaction de promotion ; champ TOTP sans `pattern` (le serveur ignore les espaces) ; secret TOTP de première inscription propre à la session, compte sans facteur revérifié dans la transaction (test) ; script passkey : redirection vers la connexion si la session a expiré ; test du seuil MFA vérifiant chaque statut ; navigateur de test conforme à la RFC 6265 pour l'expiration des cookies.
+
 ## Commandes vérifiées (Node 24.20, npm 11.19)
-`npm run typecheck`, `npm run lint`, `npm test` (131 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+`npm run typecheck`, `npm run lint`, `npm test` (137 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (edff9c3), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 131 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
+
 Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités

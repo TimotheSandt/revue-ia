@@ -55,14 +55,18 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
 
   const authed = (req: FastifyRequest) => req as AuthedRequest;
 
-  /** Nouvel identifiant de session une fois le second facteur validé (pas de fixation de session). */
-  const promote = (req: FastifyRequest, reply: FastifyReply) => {
+  /**
+   * Nouvel identifiant de session une fois le second facteur validé (pas de fixation de session).
+   * Appelé dans une transaction : le cookie n'est posé qu'après sa validation (`setSession`).
+   */
+  const promote = (req: FastifyRequest) => {
     const r = authed(req);
     sessions.destroy(r.sessionId);
-    const { id, session } = sessions.create(r.session.login, r.session.githubId, ttl * 1000, true);
-    void reply.setCookie(SESSION_COOKIE, id, { ...ctx.cookieOpts, maxAge: ttl });
-    req.log.info({ login: session.login }, "second facteur validé");
-    return { id, session };
+    return sessions.create(r.session.login, r.session.githubId, ttl * 1000, true);
+  };
+  const setSession = (req: FastifyRequest, reply: FastifyReply, p: { id: string; session: { login: string } }) => {
+    void reply.setCookie(SESSION_COOKIE, p.id, { ...ctx.cookieOpts, maxAge: ttl });
+    req.log.info({ login: p.session.login }, "second facteur validé");
   };
 
   const tooMany = (req: FastifyRequest, reply: FastifyReply): boolean => {
@@ -99,7 +103,7 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
         : "") +
       (totpOn
         ? `<form method="post" action="/login/2fa/totp" class="card">${csrfField(session.csrf)}` +
-          `<label for="code">Code de l'application TOTP</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required autofocus> ` +
+          `<label for="code">Code de l'application TOTP</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus> ` +
           `<button type="submit">Valider</button></form>`
         : "") +
       `<details class="card"><summary>Utiliser un code de secours</summary><form method="post" action="/login/2fa/backup">${csrfField(session.csrf)}` +
@@ -120,12 +124,12 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
       return twoFaPage(req, reply, "Code invalide ou déjà utilisé.");
     }
     // Une réinitialisation (CLI) a pu fermer la session entre-temps : contrôle et promotion dans la même transaction.
-    const ok = store.tx(() => {
-      if (!sessions.alive(authed(req).sessionId) || !store.useTotpStep(session.login, step)) return false;
-      promote(req, reply);
-      return true;
+    const p = store.tx(() => {
+      if (!sessions.alive(authed(req).sessionId) || !store.useTotpStep(session.login, step)) return undefined;
+      return promote(req);
     });
-    if (!ok) return reply.redirect("/login");
+    if (!p) return reply.redirect("/login");
+    setSession(req, reply, p);
     return reply.redirect("/app");
   });
 
@@ -137,14 +141,14 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     const res = store.tx(() => {
       if (!sessions.alive(authed(req).sessionId)) return "expired";
       if (!store.useBackupCode(session.login, code)) return "bad";
-      promote(req, reply);
-      return "ok";
+      return promote(req);
     });
     if (res === "expired") return reply.redirect("/login");
     if (res === "bad") {
       req.log.warn({ login: session.login }, "code de secours refusé");
       return twoFaPage(req, reply, "Code de secours invalide ou déjà utilisé.");
     }
+    setSession(req, reply, res);
     req.log.warn({ login: session.login, remaining: store.remainingBackupCodes(session.login) }, "connexion par code de secours");
     return reply.redirect("/app/security");
   });
@@ -183,13 +187,13 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
       if (!v.verified) throw new Error("signature refusée");
       // Après l'attente de la vérification : la session et la passkey doivent toujours exister
       // (réinitialisation par le CLI entre-temps), et le compteur ne doit pas reculer.
-      const ok = store.tx(() => {
-        if (!sessions.alive(r.sessionId)) return false;
-        if (!store.touchPasskey(key.credentialId, v.authenticationInfo.newCounter)) return false;
-        promote(req, reply);
-        return true;
+      const p = store.tx(() => {
+        if (!sessions.alive(r.sessionId)) return undefined;
+        if (!store.touchPasskey(key.credentialId, v.authenticationInfo.newCounter)) return undefined;
+        return promote(req);
       });
-      if (!ok) throw new Error("session révoquée, passkey retirée ou compteur non croissant");
+      if (!p) throw new Error("session révoquée, passkey retirée ou compteur non croissant");
+      setSession(req, reply, p);
     } catch (e) {
       req.log.warn({ login: r.session.login, err: e instanceof Error ? e.message : e }, "passkey refusée");
       return reply.code(401).send({ error: "passkey refusée" });
@@ -203,12 +207,14 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     const { session } = authed(req);
     // Un compte qui a déjà un facteur ne peut pas en ajouter sans le valider d'abord.
     if (store.hasFactor(session.login)) return reply.redirect(session.mfaOk ? "/app/security" : "/login/2fa");
-    let t = store.totp(session.login);
-    if (!t) {
-      store.setPendingTotp(session.login, newTotpSecret());
-      t = store.totp(session.login)!;
+    // Secret en attente propre à cette session : une autre session du même compte en voit un autre.
+    const key = `setup:${authed(req).sessionId}`;
+    let secret = pendingTotp.peek(key);
+    if (!secret) {
+      secret = newTotpSecret();
+      pendingTotp.set(key, secret, 15 * 60_000);
     }
-    return setupPage(req, reply, t.secret);
+    return setupPage(req, reply, secret);
   });
 
   const setupPage = async (req: FastifyRequest, reply: FastifyReply, secret: string, error?: string, action = "/login/2fa/setup") => {
@@ -227,17 +233,23 @@ export function registerMfa(app: FastifyInstance, ctx: WebContext): MfaStore {
     const { session } = authed(req);
     if (store.hasFactor(session.login)) return reply.redirect("/login/2fa");
     if (tooMany(req, reply)) return reply;
-    const t = store.totp(session.login);
-    if (!t) return reply.redirect("/login/2fa/setup");
-    const step = verifyTotp(t.secret, String((req.body as { code?: unknown }).code ?? ""), now(), 0);
-    if (step === undefined) return setupPage(req, reply, t.secret, "Code invalide, réessayez.");
+    const key = `setup:${authed(req).sessionId}`;
+    const secret = pendingTotp.peek(key);
+    if (!secret) return reply.redirect("/login/2fa/setup");
+    const step = verifyTotp(secret, String((req.body as { code?: unknown }).code ?? ""), now(), 0);
+    if (step === undefined) return setupPage(req, reply, secret, "Code invalide, réessayez.");
+    // Session vivante et compte toujours sans facteur, vérifiés dans la transaction qui active le secret de cette session.
     const done = store.tx(() => {
-      if (!sessions.alive(authed(req).sessionId)) return undefined;
-      store.confirmTotp(session.login, step);
+      if (!sessions.alive(authed(req).sessionId)) return "expired";
+      if (store.hasFactor(session.login)) return "taken";
+      store.replaceTotp(session.login, secret, step);
       const codes = store.regenerateBackupCodes(session.login);
-      return { codes, ...promote(req, reply) };
+      return { codes, ...promote(req) };
     });
-    if (!done) return reply.redirect("/login");
+    if (done === "expired") return reply.redirect("/login");
+    if (done === "taken") return reply.redirect("/login/2fa");
+    pendingTotp.take(key);
+    setSession(req, reply, done);
     const { codes, session: s2 } = done;
     authed(req).session = s2;
     req.log.info({ login: session.login }, "TOTP activé");
@@ -393,6 +405,8 @@ const toBuf = (s) => { const b = s.replace(/-/g, "+").replace(/_/g, "/"); const 
 const toB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
 const post = async (url, csrf, body) => {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}), credentials: "same-origin" });
+  // Session expirée pendant l'invite : le serveur redirige vers la connexion.
+  if (r.redirected) { location.href = r.url; throw new Error("Session expirée, reconnexion…"); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || ("Erreur " + r.status));
   return j;

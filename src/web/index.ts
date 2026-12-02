@@ -165,12 +165,12 @@ export function registerWeb(app: FastifyInstance, deps: WebDeps): WebContext {
     const { code, state } = req.query as { code?: string; state?: string };
     const cookieState = req.cookies[STATE_COOKIE];
     const exp = state ? states.get(state) : undefined;
-    if (state) states.delete(state);
-    void reply.clearCookie(STATE_COOKIE, { path: "/" });
     const fail = (msg: string, status = 400) => render(reply, "Connexion refusée", `<p class="error">${esc(msg)}</p><p><a href="/login">Recommencer</a></p>`, undefined, { status });
-    if (!code || !state || !exp || exp < now() || !cookieState || !safeEqual(cookieState, state)) {
-      return fail("État de connexion invalide ou expiré.");
-    }
+    // Le cookie d'état n'est effacé que s'il appartient à ce retour : un retour d'un autre onglet ne casse pas la connexion en cours.
+    if (!state || !cookieState || !safeEqual(cookieState, state)) return fail("État de connexion invalide ou expiré.");
+    states.delete(state);
+    void reply.clearCookie(STATE_COOKIE, { path: "/" });
+    if (!code || !exp || exp < now()) return fail("État de connexion invalide ou expiré.");
     const clientId = deps.secrets.get("github_client_id");
     const clientSecret = deps.secrets.get("github_client_secret");
     if (!clientId || !clientSecret) return fail("App GitHub non configurée.", 503);

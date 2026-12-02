@@ -51,6 +51,9 @@ interface CommentPayload {
 const REVIEW_ACTIONS = new Set(["opened", "synchronize", "reopened", "ready_for_review"]);
 const REVIEW_WORDS = /^(review|relis|relire|relecture|revue|re-?review)\b/i;
 
+/** Part du délai de revue accordée au mode agent avant le repli sur le mode simple. */
+export const AGENT_TIME_SHARE = 0.6;
+
 export class ReviewService {
   private readonly queue: KeyedQueue;
 
@@ -164,7 +167,10 @@ export class ReviewService {
         maxTokens: 8000,
         signal: AbortSignal.timeout(this.d.env.REVIEW_TIMEOUT_MS),
       };
-      const viaAgent = s.reviewStrategy === "agent" ? await this.agentReview(api, repo, number, sha, request) : undefined;
+      // L'agent n'a que 60 % du délai : un agent trop lent laisse le temps au mode simple.
+      const agentSignal = AbortSignal.any([request.signal, AbortSignal.timeout(Math.floor(this.d.env.REVIEW_TIMEOUT_MS * AGENT_TIME_SHARE))]);
+      const viaAgent =
+        s.reviewStrategy === "agent" ? await this.agentReview(api, repo, number, sha, { ...request, signal: agentSignal }, request.signal) : undefined;
       const res = viaAgent ?? (await completeWithFallback(this.d.providers(), request));
       if (!viaAgent) {
         for (const f of (res as Awaited<ReturnType<typeof completeWithFallback>>).failures) {
@@ -200,6 +206,7 @@ export class ReviewService {
     number: number,
     sha: string,
     req: { system: string; user: string; signal: AbortSignal },
+    overall: AbortSignal,
   ) {
     const agent = this.d.agent?.();
     if (!agent) {
@@ -211,7 +218,7 @@ export class ReviewService {
       parseReviewOutput(res.text); // une réponse non conforme passe aussi au mode simple
       return res;
     } catch (e) {
-      if (req.signal.aborted) throw e;
+      if (overall.aborted) throw e; // délai global écoulé : plus de temps pour le mode simple
       this.d.log.warn({ repo, number, err: e instanceof Error ? e.message : e }, "mode agent en échec : repli sur le mode simple");
       return undefined;
     }

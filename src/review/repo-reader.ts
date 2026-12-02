@@ -142,13 +142,16 @@ export class RepoReader {
     const scanned = candidates.slice(0, READER_LIMITS.searchMaxFiles);
     const hits: string[] = [];
     const worker = new Worker(SEARCH_WORKER, { eval: true, workerData: { pattern } });
-    const deadline = Date.now() + this.searchTimeoutMs;
+    // Seul le temps passé dans le worker compte : les téléchargements GitHub ne consomment pas ce budget.
+    let left = this.searchTimeoutMs;
     try {
       for (const f of scanned) {
         const text = await this.content(f);
         if (!text) continue;
         worker.postMessage({ file: f, text, max: READER_LIMITS.searchMaxHits - hits.length });
-        hits.push(...(await nextMessage<string[]>(worker, deadline - Date.now())));
+        const t0 = Date.now();
+        hits.push(...(await nextMessage<string[]>(worker, left)));
+        left -= Date.now() - t0;
         if (hits.length >= READER_LIMITS.searchMaxHits) break;
       }
     } catch (e) {

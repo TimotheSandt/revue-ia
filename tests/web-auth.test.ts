@@ -244,6 +244,31 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
     expect((await login()).statusCode).toBe(401);
   });
 
+  it("un retour OAuth d'un autre onglet n'efface pas l'état de la connexion en cours", async () => {
+    const { app } = makeApp();
+    const b = new Browser(app);
+    const stateOf = async () => new URL(String((await b.get("/auth/github")).headers.location)).searchParams.get("state")!;
+    const a = await stateOf();
+    const s = await stateOf(); // le cookie d'état est maintenant celui de B
+    expect((await b.get(`/auth/github/callback?code=good-code&state=${a}`)).statusCode).toBe(400);
+    expect((await b.get(`/auth/github/callback?code=good-code&state=${s}`)).headers.location).toBe("/login/2fa");
+  });
+
+  it("à la première inscription, chaque session a son propre secret TOTP", async () => {
+    const { app, clock } = makeApp();
+    const a = new Browser(app);
+    const b = new Browser(app);
+    await oauthLogin(a);
+    await oauthLogin(b);
+    const pa = await a.get("/login/2fa/setup");
+    const pb = await b.get("/login/2fa/setup");
+    expect(secretOf(pa.body)).not.toBe(secretOf(pb.body));
+    await enroll(a, clock, { login: false });
+    // B confirme ensuite son propre secret : refusé, le compte a déjà un facteur.
+    const r = await b.post("/login/2fa/setup", { _csrf: csrfOf(pb.body), code: totpNow(secretOf(pb.body), clock.t) });
+    expect(r.headers.location).toBe("/login/2fa");
+  });
+
   it("limite les essais de second facteur par compte", async () => {
     const { app, clock } = makeApp();
     const { secret } = await enroll(new Browser(app), clock);
@@ -253,7 +278,8 @@ describe("second facteur TOTP et codes de secours (WEB-03)", () => {
     const codes: number[] = [];
     const bad = wrongCode(secret, clock.t);
     for (let i = 0; i < 11; i++) codes.push((await b.post("/login/2fa/totp", { _csrf: csrf, code: bad })).statusCode);
-    expect(codes.at(-1)).toBe(429);
+    // L'inscription a consommé un essai du compte : 9 refus (401), puis la limite (429).
+    expect(codes).toEqual([...Array(9).fill(401), 429, 429]);
   });
 
   it("remplacer l'application TOTP ferme les autres sessions", async () => {

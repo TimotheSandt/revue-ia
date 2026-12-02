@@ -33,20 +33,6 @@ export class MfaStore {
     return row ? { secret: decrypt(row.secret_encrypted, this.masterKey), confirmed: row.confirmed === 1, lastStep: row.last_step } : undefined;
   }
 
-  /** Enregistre un secret en attente de confirmation (remplace un secret non confirmé). */
-  setPendingTotp(login: string, secret: string): void {
-    this.db
-      .prepare(
-        `INSERT INTO mfa_totp (login, secret_encrypted, confirmed, last_step) VALUES (?, ?, 0, 0)
-         ON CONFLICT(login) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, confirmed = 0, last_step = 0`,
-      )
-      .run(login, encrypt(secret, this.masterKey));
-  }
-
-  confirmTotp(login: string, step: number): void {
-    this.db.prepare("UPDATE mfa_totp SET confirmed = 1, last_step = ? WHERE login = ?").run(step, login);
-  }
-
   /** Mémorise le dernier pas accepté (un code ne sert qu'une fois) ; false si un pas égal ou plus récent a déjà servi. */
   useTotpStep(login: string, step: number): boolean {
     return Number(this.db.prepare("UPDATE mfa_totp SET last_step = ? WHERE login = ? AND last_step < ?").run(step, login, step).changes) > 0;

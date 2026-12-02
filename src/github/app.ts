@@ -107,13 +107,22 @@ export class GitHubClient {
     const out: { fullName: string; installationId: number; private: boolean }[] = [];
     for (const inst of installs) {
       // Jusqu'à la dernière page (incomplète ou vide), sans plafond arbitraire.
-      for (let page = 1; ; page++) {
-        const r = JSON.parse(await this.request(inst.id, "GET", `/installation/repositories?per_page=100&page=${page}`)) as {
-          repositories: { full_name: string; private: boolean }[];
-        };
-        out.push(...r.repositories.map((x) => ({ fullName: x.full_name, installationId: inst.id, private: x.private })));
-        if (r.repositories.length < 100) break;
+      // Une installation supprimée (404) ou suspendue (403 dont le corps le dit) est ignorée.
+      // Toute autre erreur remonte, dont un 403 de dépassement de quota : la liste serait incomplète.
+      const mine: typeof out = [];
+      try {
+        for (let page = 1; ; page++) {
+          const r = JSON.parse(await this.request(inst.id, "GET", `/installation/repositories?per_page=100&page=${page}`)) as {
+            repositories: { full_name: string; private: boolean }[];
+          };
+          mine.push(...r.repositories.map((x) => ({ fullName: x.full_name, installationId: inst.id, private: x.private })));
+          if (r.repositories.length < 100) break;
+        }
+      } catch (e) {
+        if (e instanceof GitHubError && (e.status === 404 || (e.status === 403 && /suspend/i.test(e.body)))) continue;
+        throw e;
       }
+      out.push(...mine);
     }
     return out;
   }

@@ -6,6 +6,7 @@ import type { InstallationApi } from "../src/github/app.js";
 import { AGENT_TOOLS, AgentReviewer, type AgentQueryFn } from "../src/review/agent.js";
 import { READER_LIMITS, RepoReader } from "../src/review/repo-reader.js";
 import { ReviewService } from "../src/review/service.js";
+import { agentCredentials } from "../src/providers/index.js";
 import { RepoSettingsStore } from "../src/review/settings.js";
 import { ReviewStore } from "../src/review/store.js";
 import { parseRepoForm } from "../src/web/repos.js";
@@ -75,6 +76,18 @@ describe("RepoReader : lecture confinée au dépôt", () => {
     expect(await r.readFile("min.js", 2)).toContain("    2  yyyy"); // la reprise avance
   });
 
+  it("le temps de téléchargement ne compte pas dans le budget de la recherche", async () => {
+    const api = {
+      listTree: vi.fn(async () => ["a.ts", "b.ts"]),
+      getFile: vi.fn(async (_r: string, p: string) => {
+        await new Promise((r) => setTimeout(r, 150));
+        return `const x = 1; // ${p}`;
+      }),
+    };
+    const r = new RepoReader(api, "o/r", "s", 200);
+    expect(await r.search("const x")).toBe("a.ts:1: const x = 1; // a.ts\nb.ts:1: const x = 1; // b.ts");
+  });
+
   it("interrompt une recherche à retours arrière exponentiels sans bloquer le processus", async () => {
     const api = { listTree: vi.fn(async () => ["evil.txt"]), getFile: vi.fn(async () => `${"a".repeat(40)}!`) };
     const r = new RepoReader(api, "o/r", "s", 200);
@@ -134,8 +147,9 @@ describe("AgentReviewer : aucun outil intégré, environnement minimal", () => {
 
 describe("ReviewService : mode agent par dépôt", () => {
   const out = JSON.stringify({ summary: "S", verdict: "comment", findings: [] });
-  function setup(agentImpl?: () => Promise<{ providerId: string; text: string; model: string; usage: { inputTokens: number; outputTokens: number; costUsd: number | null } }>) {
-    const env = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64"), ALLOWED_AUTHORS: "alice" });
+  type AgentOut = { providerId: string; text: string; model: string; usage: { inputTokens: number; outputTokens: number; costUsd: number | null } };
+  function setup(agentImpl?: (a: { signal?: AbortSignal }) => Promise<AgentOut>, envOver: Record<string, string> = {}) {
+    const env = loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64"), ALLOWED_AUTHORS: "alice", ...envOver });
     const db = openDb(":memory:");
     const settings = new RepoSettingsStore(db, env);
     const store = new ReviewStore(db);
@@ -183,6 +197,26 @@ describe("ReviewService : mode agent par dépôt", () => {
     expect(t.store.list({ limit: 1, offset: 0 }).rows[0]).toMatchObject({ status: "done", provider: "simple" });
   });
 
+  it("un agent trop lent laisse au mode simple sa part du délai", async () => {
+    let agentAbortedAt = 0;
+    const t0 = Date.now();
+    const t = setup(
+      ({ signal }) =>
+        new Promise<AgentOut>((_, reject) =>
+          signal!.addEventListener("abort", () => {
+            agentAbortedAt = Date.now() - t0;
+            reject(new Error("aborted"));
+          }),
+        ),
+      { REVIEW_TIMEOUT_MS: "1000" },
+    );
+    t.agentMode();
+    await t.svc.handle("pull_request", "d1", t.ev);
+    expect(agentAbortedAt).toBeLessThan(900); // 60 % du délai, pas la totalité
+    expect(t.complete).toHaveBeenCalledTimes(1);
+    expect(t.store.list({ limit: 1, offset: 0 }).rows[0]).toMatchObject({ status: "done" });
+  });
+
   it("repli sur le mode simple si l'agent échoue ou n'a pas d'identifiant", async () => {
     const t = setup(async () => { throw new Error("quota"); });
     t.agentMode();
@@ -193,5 +227,17 @@ describe("ReviewService : mode agent par dépôt", () => {
     u.agentMode();
     await u.svc.handle("pull_request", "d1", u.ev);
     expect(u.complete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("agentCredentials : même ordre que les fournisseurs", () => {
+  const env = (o: Record<string, string>) => loadEnv({ PUBLIC_URL: "https://x.example", MASTER_KEY: randomBytes(32).toString("base64"), ...o });
+  it("suit PROVIDER_ORDER, la clé du site remplaçant la variable du même type", () => {
+    const e = env({ CLAUDE_CODE_OAUTH_TOKEN: "env-tok", PROVIDER_ORDER: "claude-api,claude-subscription" });
+    expect(agentCredentials(e, { anthropicApiKey: "site-key" })).toEqual({ apiKey: "site-key" });
+    expect(agentCredentials(e, {})).toEqual({ oauthToken: "env-tok" });
+    const d = env({ CLAUDE_CODE_OAUTH_TOKEN: "env-tok" });
+    expect(agentCredentials(d, { anthropicApiKey: "site-key", claudeOauthToken: "site-tok" })).toEqual({ oauthToken: "site-tok" });
+    expect(agentCredentials(env({}), {})).toBeUndefined();
   });
 });
