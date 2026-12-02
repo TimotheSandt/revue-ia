@@ -19,6 +19,23 @@ export class ReviewStore {
     return Number(this.db.prepare("INSERT OR IGNORE INTO deliveries (id) VALUES (?)").run(id).changes) > 0;
   }
 
+  /** Oublie une livraison dont le traitement a échoué : une redistribution depuis GitHub sera traitée. */
+  releaseDelivery(id: string): void {
+    if (id) this.db.prepare("DELETE FROM deliveries WHERE id=?").run(id);
+  }
+
+  /**
+   * Au démarrage : une revue restée « running » a été interrompue (arrêt du processus, la file est en mémoire).
+   * Elle passe en échec pour que le commit redevienne relisible. Retourne le nombre de revues concernées.
+   */
+  failInterrupted(): number {
+    return Number(
+      this.db
+        .prepare("UPDATE reviews SET status='failed', error='interrompue (redémarrage du serveur)', finished_at=datetime('now') WHERE status='running'")
+        .run().changes,
+    );
+  }
+
   /** Démarre une revue ; undefined si ce commit est déjà relu ou en cours (sauf `force`). */
   begin(repo: string, pr: number, sha: string, trigger: string, force: boolean, kind: "review" | "question" = "review"): number | undefined {
     if (!force) {
