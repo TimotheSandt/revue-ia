@@ -291,6 +291,15 @@ describe("passkeys WebAuthn (WEB-04)", () => {
     await oauthLogin(c);
     const csrf2 = csrfOf((await c.get("/login/2fa")).body);
     expect((await c.req("POST", "/login/2fa/passkey/verify", { json: { response: assertion }, headers: { "x-csrf-token": csrf2 } })).statusCode).toBe(400);
+    // Même session : un échec de vérification consomme aussi le défi ; l'assertion valide qui suit est refusée.
+    const d = new Browser(app);
+    await oauthLogin(d);
+    const csrf3 = csrfOf((await d.get("/login/2fa")).body);
+    const verify = (response: unknown) => d.req("POST", "/login/2fa/passkey/verify", { json: { response }, headers: { "x-csrf-token": csrf3 } });
+    const o3 = (await d.req("POST", "/login/2fa/passkey/options", { json: {}, headers: { "x-csrf-token": csrf3 } })).json() as { challenge: string };
+    expect((await verify(auth.assert(o3.challenge, "https://evil.example"))).statusCode).toBe(401);
+    expect((await verify(auth.assert(o3.challenge))).statusCode).toBe(400);
+    expect((await d.get("/app")).statusCode).toBe(302); // jamais promue
   });
 
   it("refuse l'inscription sans jeton CSRF", async () => {
@@ -372,7 +381,9 @@ describe("corrections de revue", () => {
 
   it("la réinitialisation du CLI compte ce qu'elle supprime, en une transaction", async () => {
     const { app, clock, db } = makeApp();
-    await enroll(new Browser(app), clock);
+    const owner = new Browser(app);
+    await enroll(owner, clock);
+    expect((await owner.get("/app")).statusCode).toBe(200);
     const { MfaStore } = await import("../src/web/mfa-store.js");
     const s = new MfaStore(db, (await import("./web-helpers.js")).masterKey);
     expect(s.resetAll("inconnu")).toEqual({ factors: 0, sessions: 0 });
@@ -380,6 +391,7 @@ describe("corrections de revue", () => {
     expect(r.factors).toBe(11); // TOTP + 10 codes
     expect(r.sessions).toBeGreaterThanOrEqual(1);
     expect(s.hasFactor("timothe")).toBe(false);
+    expect((await owner.get("/app")).headers.location).toBe("/login"); // même cookie : session révoquée
     // Compte avec une session primaire seulement : aucune suppression de facteur annoncée.
     await oauthLogin(new Browser(app));
     expect(s.resetAll("timothe")).toEqual({ factors: 0, sessions: 1 });

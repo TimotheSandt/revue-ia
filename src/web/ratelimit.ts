@@ -7,7 +7,7 @@ export class RateLimiter {
     private readonly limit: number,
     private readonly windowMs: number,
     private readonly now: () => number = Date.now,
-    /** Nombre maximal de clés suivies (protège la mémoire face à une rafale d'adresses). */
+    /** Nombre maximal de clés suivies (protège la mémoire et le temps de purge face à une rafale d'adresses). */
     private readonly maxKeys = 50_000,
   ) {}
 
@@ -24,20 +24,11 @@ export class RateLimiter {
       cur.count += 1;
       return cur.count <= this.limit;
     }
-    if (!cur && this.hits.size >= this.maxKeys && !this.evictOne(t)) return false;
+    // Plafond atteint (rafale d'adresses) : les nouvelles clés sont refusées jusqu'à la prochaine purge,
+    // plutôt que d'oublier une clé suivie (ce qui remettrait son compteur à zéro).
+    if (!cur && this.hits.size >= this.maxKeys) return false;
     this.hits.set(key, { count: 1, resetAt: t + this.windowMs });
     return true;
-  }
-
-  /** Libère la plus ancienne clé expirée ou encore sous la limite ; une clé bloquée n'est jamais oubliée avant terme. */
-  private evictOne(t: number): boolean {
-    for (const [k, v] of this.hits) {
-      if (v.resetAt <= t || v.count <= this.limit) {
-        this.hits.delete(k);
-        return true;
-      }
-    }
-    return false;
   }
 
   get size(): number {
