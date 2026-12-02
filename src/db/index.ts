@@ -90,7 +90,8 @@ const MIGRATIONS: string[] = [
 
 export function openDb(path: string): DatabaseSync {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+  // Attente d'un verrou en écriture (ex. CLI reset-mfa pendant que le serveur écrit) au lieu d'un échec immédiat.
+  const db = new DatabaseSync(path, { timeout: 5_000 });
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   db.exec("CREATE TABLE IF NOT EXISTS migrations (id INTEGER PRIMARY KEY)");
   const done = new Set(
@@ -125,6 +126,18 @@ export class SecretStore {
          ON CONFLICT(name) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_at = datetime('now')`,
       )
       .run(name, encrypt(value, this.masterKey));
+  }
+
+  /** Écrit plusieurs secrets ensemble : tous ou aucun (ex. identifiants de l'app GitHub). */
+  setMany(entries: Record<string, string>): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const [name, value] of Object.entries(entries)) this.set(name, value);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   delete(name: string): void {
