@@ -49,7 +49,9 @@ holder.service = new ReviewService({
   log: app.log,
 });
 
-if (env.WEB_ALLOWED_LOGINS.length === 0) app.log.warn("WEB_ALLOWED_LOGINS est vide : personne ne peut se connecter au site");
+if (env.WEB_ALLOWED_LOGINS.length === 0 && env.ADMIN_LOGINS.length === 0) {
+  app.log.warn("ADMIN_LOGINS et WEB_ALLOWED_LOGINS sont vides : aucun administrateur ne peut valider les comptes du site");
+}
 if (env.ALLOWED_AUTHORS.length === 0) app.log.warn("ALLOWED_AUTHORS est vide : seuls les dépôts dont les auteurs sont réglés sur le site seront relus");
 if (buildProviders(env, providerKeysFrom(secrets)).length === 0) {
   app.log.warn("Aucun fournisseur d'IA configuré : clé (et modèle s'il en faut) d'un fournisseur de PROVIDER_ORDER, dans .env ou page Fournisseurs du site");

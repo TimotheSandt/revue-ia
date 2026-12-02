@@ -65,7 +65,9 @@ nano .env
 Reportez les deux valeurs générées, puis renseignez :
 - `DOMAIN` et `PUBLIC_URL` (`https://revuo.example.com`) ;
 - `ALLOWED_AUTHORS` : votre login GitHub (et ceux des collaborateurs dont les PR doivent être relues) ;
-- `WEB_ALLOWED_LOGINS` : les logins GitHub autorisés à se connecter au site de configuration (votre login) ;
+- `ADMIN_LOGINS` : votre login GitHub (administrateur du site) ;
+- `SIGNUP_MODE` : `closed` si vous êtes seul (défaut), `approval` pour laisser d'autres personnes s'inscrire avec leur compte GitHub après votre validation (page **Comptes** du site), `open` pour une inscription libre ;
+- `WEB_ALLOWED_LOGINS` (facultatif) : comptes toujours autorisés sans validation. Une installation antérieure aux comptes peut garder cette seule variable : ses comptes restent administrateurs tant que `ADMIN_LOGINS` est vide ;
 - au moins un fournisseur d'IA (section suivante).
 
 **Sauvegardez `MASTER_KEY` dans votre gestionnaire de mots de passe** : sans elle, les secrets en base sont perdus.
@@ -160,14 +162,15 @@ Restaurer : `docker compose down`, remplacer `/data/revuo.sqlite` dans le volume
 | « Configuration invalide : PROVIDER_ORDER… identifiant inconnu » | Corrigez l'orthographe : identifiants listés dans la section « Autres fournisseurs d'IA » |
 | Revue en échec « [ollama] injoignable » | Le serveur local ou le tunnel est coupé, ou `OLLAMA_BASE_URL` est faux : [TUNNELS.md](TUNNELS.md), section Dépannage |
 | Revue échoue avec le jeton d'abonnement | Jeton expiré ou quota atteint : régénérez-le ou ajoutez la clé API en repli |
-| Connexion au site : « Ce compte GitHub n'est pas autorisé » | Ajoutez le login dans `WEB_ALLOWED_LOGINS`, `docker compose up -d` |
+| Connexion au site : « Ce compte GitHub n'est pas autorisé » | Ajoutez le login dans `ADMIN_LOGINS` ou `WEB_ALLOWED_LOGINS`, ou passez `SIGNUP_MODE` à `approval`, puis `docker compose up -d` |
+| Connexion au site : « Compte en attente » | Un administrateur valide le compte dans **Comptes** |
 | GitHub affiche « redirect_uri is not associated » | Ajoutez la Callback URL de l'étape 8 dans les réglages de l'app |
 | Second facteur perdu | `docker compose exec app node dist/cli/reset-mfa.js VOTRE_LOGIN` |
 | Pas de HTTPS | DNS non propagé, ports 80/443 fermés, ou Cloudflare en mode proxy |
 
 ## Sécurité
 - Aucun secret dans les dépôts surveillés : tout est dans `deploy/.env` (droits 600) et la base chiffrée (AES-256-GCM).
-- Site : connexion GitHub réservée à `WEB_ALLOWED_LOGINS`, second facteur obligatoire (TOTP ou passkey), sessions de `SESSION_TTL_HOURS` heures (12 par défaut) dont seule l'empreinte est en base, jetons CSRF, limitation des tentatives (20 par IP et 10 par compte par quart d'heure ; l'adresse client n'est lue dans `X-Forwarded-For` qu'à travers les proxys listés dans `TRUST_PROXY`, par défaut adresses locales et privées : si un autre proxy public précède Caddy, ajoutez son adresse), CSP stricte.
+- Site : connexion GitHub réservée aux comptes de `.env` et aux comptes validés (`SIGNUP_MODE`), second facteur obligatoire (TOTP ou passkey), sessions de `SESSION_TTL_HOURS` heures (12 par défaut) dont seule l'empreinte est en base, jetons CSRF, limitation des tentatives (20 par IP et 10 par compte par quart d'heure ; l'adresse client n'est lue dans `X-Forwarded-For` qu'à travers les proxys listés dans `TRUST_PROXY`, par défaut adresses locales et privées : si un autre proxy public précède Caddy, ajoutez son adresse), CSP stricte.
 - La toute première inscription TOTP se fait juste après la connexion GitHub : faites-la vous-même dès l'installation, sinon quiconque prendrait votre compte GitHub pourrait inscrire son propre facteur.
 - Le contenu des PR est traité comme une donnée non fiable par le prompt, et le modèle n'a accès à aucun outil.
 - Ne relisez que des auteurs de confiance : `ALLOWED_AUTHORS` existe pour cela.
