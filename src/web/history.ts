@@ -37,7 +37,7 @@ function usageTable(title: string, rows: UsageRow[]): string {
     return `<tr>${td(k)}${td(n(r.calls), true)}${td(n(r.failed), true)}${td(n(r.inp), true)}${td(n(r.out), true)}${td(usd(r.cost), true)}${td(r.unk ? n(r.unk) : "", true)}</tr>`;
   };
   return (
-    `<h2>${esc(title)}</h2><table><thead><tr><th></th><th class="num">Appels</th><th class="num">Échecs</th><th class="num">Jetons entrée</th>` +
+    `<h2>${esc(title)}</h2><table><thead><tr><th></th><th class="num" title="Revues et réponses lancées, y compris celles qui ont échoué avant l'appel au modèle">Tentatives</th><th class="num">Échecs</th><th class="num">Jetons entrée</th>` +
     `<th class="num">Jetons sortie</th><th class="num">Coût connu</th><th class="num">Sans coût</th></tr></thead><tbody>` +
     rows.map((r) => line(esc(r.key), { calls: r.calls, failed: r.failed, inp: r.inputTokens, out: r.outputTokens, cost: r.cost, unk: r.unknownCost })).join("") +
     (rows.length > 1 ? line("Total", tot, true) : "") +
@@ -59,7 +59,7 @@ export function registerHistoryPages(app: FastifyInstance, ctx: WebContext): voi
     const recent = store.list({ limit: 10, offset: 0 }).rows;
     const body =
       `<p>Connecté en tant que <strong>${esc(s.login)}</strong>.</p>` +
-      `<div class="card"><p>7 derniers jours : <strong>${n(sum(week, "calls"))}</strong> appel(s) d'IA, ` +
+      `<div class="card"><p>7 derniers jours : <strong>${n(sum(week, "calls"))}</strong> tentative(s) de revue ou de réponse, ` +
       `<strong>${n(sum(week, "failed"))}</strong> échec(s).<br>30 derniers jours : coût connu <strong>${usd(sum(month, "cost"))}</strong> ` +
       `(<a href="/app/usage">détail</a>).</p></div>` +
       `<h2>Dernières revues</h2>${reviewTable(recent)}<p><a href="/app/reviews">Tout l'historique</a></p>`;
@@ -125,7 +125,7 @@ export function registerHistoryPages(app: FastifyInstance, ctx: WebContext): voi
       .join(" · ");
     const body =
       `<p>Période : ${links}</p>` +
-      `<p class="muted">Coût connu : calculé par le fournisseur (clé API avec tarifs renseignés). « Sans coût » : appels réussis dont le coût n'est pas connu (abonnement Claude, tarifs absents).</p>` +
+      `<p class="muted">Tentatives : revues et réponses lancées, y compris celles qui ont échoué avant l'appel au modèle. Coût connu : calculé d'après les tarifs renseignés (clé API) ou estimé par le SDK Claude (abonnement, estimation et non facture). « Sans coût » : appels au modèle sans montant connu.</p>` +
       usageTable("Par fournisseur", store.usage("provider", since)) +
       usageTable("Par dépôt", store.usage("repo", since)) +
       usageTable("Par mois", store.usage("month", since));

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { loadEnv } from "./config/env.js";
 import { openDb, SecretStore } from "./db/index.js";
 import { GitHubClient } from "./github/app.js";
-import { buildProviders } from "./providers/index.js";
+import { agentCredentials, buildProviders } from "./providers/index.js";
 import { ReviewService } from "./review/service.js";
 import { AgentReviewer } from "./review/agent.js";
 import { RepoSettingsStore } from "./review/settings.js";
@@ -40,11 +40,9 @@ holder.service = new ReviewService({
   providers: () => buildProviders(env, providerKeysFrom(secrets)),
   settings: (repo) => repoSettings.effective(repo),
   agent: () => {
-    const keys = providerKeysFrom(secrets);
-    const oauthToken = keys.claudeOauthToken ?? env.CLAUDE_CODE_OAUTH_TOKEN;
-    const apiKey = keys.anthropicApiKey ?? env.ANTHROPIC_API_KEY;
-    if (!oauthToken && !apiKey) return undefined;
-    return new AgentReviewer({ oauthToken, apiKey, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
+    const creds = agentCredentials(env, providerKeysFrom(secrets));
+    if (!creds) return undefined;
+    return new AgentReviewer({ ...creds, model: env.CLAUDE_MODEL, workDir: join(env.DATA_DIR, "claude-agent-home") });
   },
   getApi: async (id) => getClient().forInstallation(id),
   botSlug: () => secrets.get("github_app_slug"),

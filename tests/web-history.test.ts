@@ -62,7 +62,7 @@ describe("pages Historique et Coûts (WEB-07, WEB-08)", () => {
     const r = await b.get("/app");
     expect(r.body).toContain("Dernières revues");
     expect(r.body).toContain("o/a");
-    expect(r.body).toMatch(/7 derniers jours : <strong>3<\/strong> appel/);
+    expect(r.body).toMatch(/7 derniers jours : <strong>3<\/strong> tentative/);
     expect(r.body).toContain("0.5500 $");
   });
 

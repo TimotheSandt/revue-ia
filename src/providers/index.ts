@@ -19,6 +19,23 @@ export const KNOWN_PROVIDERS = [
   { id: "claude-api", label: "Claude (clé API Anthropic)", key: "anthropicApiKey", envVar: "ANTHROPIC_API_KEY" },
 ] as const;
 
+/**
+ * Identifiant Claude du mode agent : le premier fournisseur Claude de PROVIDER_ORDER qui a un identifiant
+ * (clé du site, sinon variable d'environnement), comme pour le mode simple.
+ */
+export function agentCredentials(env: Env, keys: ProviderKeys = {}): { oauthToken: string } | { apiKey: string } | undefined {
+  for (const id of env.PROVIDER_ORDER) {
+    if (id === "claude-subscription") {
+      const oauthToken = keys.claudeOauthToken ?? env.CLAUDE_CODE_OAUTH_TOKEN;
+      if (oauthToken) return { oauthToken };
+    } else if (id === "claude-api") {
+      const apiKey = keys.anthropicApiKey ?? env.ANTHROPIC_API_KEY;
+      if (apiKey) return { apiKey };
+    }
+  }
+  return undefined;
+}
+
 /** Construit les fournisseurs dont les identifiants sont présents, dans l'ordre PROVIDER_ORDER. */
 export function buildProviders(env: Env, keys: ProviderKeys = {}): Provider[] {
   const apiKey = keys.anthropicApiKey ?? env.ANTHROPIC_API_KEY;

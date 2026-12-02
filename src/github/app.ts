@@ -107,13 +107,21 @@ export class GitHubClient {
     const out: { fullName: string; installationId: number; private: boolean }[] = [];
     for (const inst of installs) {
       // Jusqu'à la dernière page (incomplète ou vide), sans plafond arbitraire.
-      for (let page = 1; ; page++) {
-        const r = JSON.parse(await this.request(inst.id, "GET", `/installation/repositories?per_page=100&page=${page}`)) as {
-          repositories: { full_name: string; private: boolean }[];
-        };
-        out.push(...r.repositories.map((x) => ({ fullName: x.full_name, installationId: inst.id, private: x.private })));
-        if (r.repositories.length < 100) break;
+      // Une installation suspendue ou supprimée (403, 404) est ignorée ; toute autre erreur remonte.
+      const mine: typeof out = [];
+      try {
+        for (let page = 1; ; page++) {
+          const r = JSON.parse(await this.request(inst.id, "GET", `/installation/repositories?per_page=100&page=${page}`)) as {
+            repositories: { full_name: string; private: boolean }[];
+          };
+          mine.push(...r.repositories.map((x) => ({ fullName: x.full_name, installationId: inst.id, private: x.private })));
+          if (r.repositories.length < 100) break;
+        }
+      } catch (e) {
+        if (e instanceof GitHubError && (e.status === 403 || e.status === 404)) continue;
+        throw e;
       }
+      out.push(...mine);
     }
     return out;
   }

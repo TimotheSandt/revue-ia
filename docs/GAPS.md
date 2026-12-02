@@ -21,6 +21,7 @@
 - M2 : passkeys vérifiées avec l'authentificateur virtuel de Chromium et un authentificateur logiciel, pas avec un appareil réel (Touch ID, Windows Hello, YubiKey).
 - M2 : la toute première inscription TOTP n'est protégée que par la connexion GitHub (pas de facteur antérieur) : documenté dans la section Sécurité de l'installation.
 - M2 : passkeys en vérification d'utilisateur obligatoire (PIN ou biométrie) : une clé de sécurité sans PIN est refusée.
+- M2 : un défi WebAuthn par session et par opération : deux inscriptions (ou connexions) passkey lancées en parallèle dans deux onglets de la même session se gênent, la seconde doit être relancée. Défi par tentative à prévoir si le cas se présente.
 - M2 : limitation de débit et défis WebAuthn en mémoire : remis à zéro au redémarrage, valables pour une seule instance.
 - M2 : mode de revue « agent » testé avec un faux SDK seulement. À vérifier au premier essai réel : que `tools: []` retire bien tous les outils intégrés quand un serveur MCP est fourni, que l'agent appelle les outils `mcp__repo__*`, et le coût et la durée sur une vraie PR. Il ne lit pas de clone : chaque fichier lu est un appel à l'API GitHub (budget de 600 000 caractères par revue).
 - M2 : les essais de fournisseurs en échec avant un repli réussi ne sont pas comptés dans les coûts (seul le fournisseur qui a répondu l'est). De même, une réponse de l'agent rejetée (JSON non conforme, repli sur le mode simple) n'est pas comptée.
