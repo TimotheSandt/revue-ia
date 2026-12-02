@@ -81,6 +81,8 @@ Suites de la revue CodeRabbit de la PR #13 (4 remarques, toutes corrigées) : re
 
 ## Commandes vérifiées (Node 24.20, npm 11.19)
 `npm run typecheck`, `npm run lint`, `npm test` (131 tests verts), `npm run build` : tous sans erreur le 2026-12-02.
+Fin du jalon 2 : depuis un clone propre de `milestone/m2-site` (edff9c3), `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` (13 fichiers, 131 tests verts) et `npm run build` passent sans erreur (Node 22.23, 2026-12-02).
+
 Démarrage réel du serveur compilé (`node dist/index.js`) vérifié lors du parcours Chromium des passkeys (M2). `npm run dev` : non vérifié (voir GAPS.md).
 
 ## Fonctionnalités
